@@ -1,0 +1,6 @@
+# Runtime (Windows, 64-bit Python 3.8 - 3.14).
+MetaTrader5>=5.0.45; sys_platform == "win32"
+numpy>=1.26
+certifi>=2024.0.0
+# Tests
+pytest>=8

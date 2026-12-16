@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ai Bot · Ritish Labs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#brief">Skip to trade brief</a>
+<header class="top">
+  <div class="brand">
+    <h1>Ai Bot</h1>
+    <span class="sub">Ritish Labs</span>
+  </div>
+  <div class="viewswitch" role="group" aria-label="Data view">
+    <button id="v-real" class="seg on" aria-pressed="true">Real</button>
+    <button id="v-sim" class="seg" aria-pressed="false">Sim</button>
+  </div>
+  <div class="chips">
+    <span id="chip-mode" class="chip mono">mode</span>
+    <span id="chip-conn" class="chip mono">connecting</span>
+  </div>
+  <div class="clock mono" aria-live="off">
+    <span>Last scan <b id="last-scan">never</b></span>
+    <span>Next <b id="next-scan">–</b></span>
+  </div>
+</header>
+
+<div id="banner" class="banner" role="status" hidden></div>
+
+<main>
+  <section class="panel account" aria-label="Account">
+    <div class="stat"><span class="k">Balance</span><span id="a-bal" class="v mono">–</span></div>
+    <div class="stat"><span class="k">Equity</span><span id="a-eq" class="v mono">–</span></div>
+    <div class="stat"><span class="k">Floating P&amp;L, bot</span><span id="a-float" class="v mono">–</span></div>
+    <div class="stat"><span class="k">Realized today, bot (UTC)</span><span id="a-real" class="v mono">–</span></div>
+  </section>
+
+  <section class="panel controls" aria-label="Controls">
+    <div id="real-controls" class="row">
+      <button id="b-start" class="btn primary">Start scheduler</button>
+      <button id="b-pause" class="btn">Pause scheduler</button>
+      <button id="b-scan" class="btn">Run scan</button>
+      <label class="field">Interval (min)
+        <input id="in-interval" class="mono" type="number" inputmode="numeric" min="1" max="240" step="1">
+      </label>
+      <label class="field">Risk per trade (%)
+        <input id="in-risk" class="mono" type="number" inputmode="decimal" min="0.1" max="10" step="0.1">
+      </label>
+      <button id="b-apply" class="btn">Apply</button>
+      <span id="ctl-msg" class="msg mono" role="status"></span>
+    </div>
+    <div id="sim-controls" class="row" hidden>
+      <button id="b-sim" class="btn primary">Run simulation</button>
+      <span id="sim-note" class="msg"></span>
+    </div>
+  </section>
+
+  <section class="panel pipeline" aria-label="Pipeline">
+    <ol id="pipe" class="pipe"></ol>
+  </section>
+
+  <div class="split">
+    <section class="panel watch" aria-label="Watchlist">
+      <h2>Watchlist</h2>
+      <div class="scroll">
+        <table id="watch">
+          <thead><tr><th>Instrument</th><th class="num">Bid</th><th>News</th><th>Setup</th><th>Decision or status</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="brief" class="panel brief" aria-label="Trade brief" tabindex="-1">
+      <div class="brief-head">
+        <h2>Trade brief</h2>
+        <div class="nav">
+          <button id="b-prev" class="icon" aria-label="Previous instrument">‹</button>
+          <span id="b-count" class="mono" aria-live="polite">1 / 12</span>
+          <button id="b-next" class="icon" aria-label="Next instrument">›</button>
+        </div>
+      </div>
+      <div id="brief-body"></div>
+    </section>
+  </div>
+
+  <div class="split lower">
+    <section class="panel" aria-label="Positions">
+      <h2>Positions</h2>
+      <div class="scroll"><table id="pos"><thead><tr><th>Symbol</th><th>Side</th><th class="num">Lots</th><th class="num">Open</th><th class="num">SL</th><th class="num">TP</th><th class="num">P&amp;L</th></tr></thead><tbody></tbody></table></div>
+    </section>
+    <section class="panel" aria-label="Activity log">
+      <h2>Activity</h2>
+      <ol id="log" class="log mono"></ol>
+    </section>
+  </div>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

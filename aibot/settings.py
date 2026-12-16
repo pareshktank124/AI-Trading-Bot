@@ -1,0 +1,103 @@
+"""Loads .env and environment variables. Secrets never leave this object."""
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RUNTIME = ROOT / "runtime"
+MODES = ("preview", "observe", "demo", "live")
+
+
+def parse_env_file(path):
+    out = {}
+    if not Path(path).is_file():
+        return out
+    for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        v = v.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+            v = v[1:-1]
+        out[k.strip()] = v
+    return out
+
+
+def resolve_mt5_path(raw):
+    """Accepts install dir, terminal64.exe, or the exe path without '.exe'."""
+    raw = (raw or "").strip().strip('"')
+    if not raw:
+        return None
+    p = Path(raw)
+    if p.is_dir():
+        p = p / "terminal64.exe"
+    elif p.suffix.lower() != ".exe":
+        p = p.with_name(p.name + ".exe")
+    return str(p)
+
+
+def resolve_deepseek_url(raw):
+    """Accepts either a base URL (e.g. .../v1) or a full /chat/completions URL."""
+    raw = (raw or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    if raw.endswith("/chat/completions"):
+        return raw
+    return f"{raw}/chat/completions"
+
+
+@dataclass
+class Settings:
+    deepseek_api_key: str = ""
+    deepseek_model: str = "deepseek-flash"
+    deepseek_api_base: str = ""
+    mt5_path: str = ""
+    mode: str = "demo"
+    magic: int = 8765001
+    port: int = 8765
+    telegram_token: str = ""
+    telegram_chat_id: str = ""
+    warnings: tuple = ()
+
+    @property
+    def secrets(self):
+        return [s for s in (self.deepseek_api_key, self.telegram_token) if s]
+
+    def public(self):
+        return {"mode": self.mode, "model": self.deepseek_model, "magic": self.magic,
+                "port": self.port, "deepseek_configured": bool(self.deepseek_api_key),
+                "telegram_configured": bool(self.telegram_token and self.telegram_chat_id),
+                "mt5_path_set": bool(self.mt5_path)}
+
+
+def load(env_path=None, environ=None):
+    data = parse_env_file(env_path or ROOT / ".env")
+    data.update({k: v for k, v in (environ if environ is not None else os.environ).items()
+                 if k.startswith(("DEEPSEEK_", "MT5_", "BOT_", "TELEGRAM_"))})
+    warnings = []
+    mode = (data.get("BOT_MODE") or "preview").strip().lower()
+    if mode not in MODES:
+        warnings.append(f"BOT_MODE '{mode}' is not one of {MODES}; using preview.")
+        mode = "preview"
+
+    def as_int(key, default):
+        try:
+            return int(str(data.get(key, default)).strip())
+        except ValueError:
+            warnings.append(f"{key} is not an integer; using {default}.")
+            return default
+
+    port = as_int("BOT_PORT", 8765)
+    if not 1 <= port <= 65535:
+        warnings.append("BOT_PORT out of range; using 8765.")
+        port = 8765
+    return Settings(
+        deepseek_api_key=(data.get("DEEPSEEK_API_KEY") or "").strip(),
+        deepseek_model=(data.get("DEEPSEEK_MODEL") or "deepseek-flash").strip(),
+        deepseek_api_base=resolve_deepseek_url(data.get("DEEPSEEK_API_BASE")),
+        mt5_path=resolve_mt5_path(data.get("MT5_PATH")) or "",
+        mode=mode, magic=as_int("BOT_MAGIC", 8765001), port=port,
+        telegram_token=(data.get("TELEGRAM_BOT_TOKEN") or "").strip(),
+        telegram_chat_id=(data.get("TELEGRAM_CHAT_ID") or "").strip(),
+        warnings=tuple(warnings))

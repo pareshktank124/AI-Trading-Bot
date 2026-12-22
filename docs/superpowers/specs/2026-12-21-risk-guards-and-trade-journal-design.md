@@ -38,11 +38,15 @@ Profit improvements are the *next* project and will be driven by the journal's d
 - Dashboard shows the live risk state (positions, open risk, currency exposure, daily P&L vs stop, active/upcoming
   blackouts) and the scorecard.
 - Telegram alert (demo/live only) once when the daily stop triggers.
+- **Trailing stop (added 2026-12-22, user picked option A)**: once a bot trade is up **0.5 ATR**, its stop moves to
+  break-even (entry ± current spread); after that the stop trails **1 ATR** behind price and only ever tightens.
+  The journal scores every setup both ways (fixed stop and trailing) so the trailing rule's value is measured.
 
 ## Non-goals (later projects)
 
-- Closing or adjusting open positions (break-even, trailing, time stops, pre-news or pre-weekend exits). Guards only
-  ever block **new entries**; CLOSE and the closing leg of REVERSE are never blocked.
+- Other position management: time stops, partial closes, pre-news or pre-weekend exits. (Break-even + trailing
+  stop are now **in** scope, see Trailing stop.) Guards only ever block **new entries**; CLOSE and the closing leg
+  of REVERSE are never blocked.
 - Weekly loss stop, margin buffer checks, kill-switch buttons, persistent "uncertain order" blocks.
 - Reconciling journal scores with actual MT5 fills / P&L.
 - Changing prompts, adding timeframes, or other signal-quality work.
@@ -190,6 +194,45 @@ whose open time (converted to UTC) is ≥ `created_at`, oldest first. Candles ar
 count scored, wins, losses, expired, win rate, average R (expectancy), total R; plus the same split by taken /
 not taken.
 
+### New module `aibot/trailing.py`: `TrailingStop`
+
+Why: lock in profit on winning trades, even small ones, without choking off the 2.4 ATR targets.
+
+- Runs inside the existing 5-second account loop (`Engine._account_loop` → `refresh_account`), after the account
+  read. Pure Python, **no AI calls**, scans unaffected. Acts in **demo, live and preview** (MockMT5); in observe it
+  computes nothing and sends nothing. Sim never touches it.
+- Config: `TRAIL_START_ATR = 0.5`, `TRAIL_DISTANCE_ATR = 1.0`, `TRAIL_MIN_STEP_ATR = 0.1`.
+- ATR: Wilder ATR(14) of closed M15 candles per broker symbol, cached and refreshed at most once per new M15 bar
+  (one small `copy_rates_from_pos(sym, M15, 1, 30)` per symbol per 15 min). No ATR → no change.
+- Per bot position (magic-scoped, `bot_positions()`), using a fresh quote (`MarketData.fresh_quote`; stale → skip):
+  - LONG: profit trigger `bid - open >= 0.5*ATR`. Break-even `be = open + spread` (spread = ask − bid now).
+    Candidate `new = max(be, bid - 1.0*ATR)`.
+  - SHORT: trigger `open - ask >= 0.5*ATR`. `be = open - spread`. Candidate `new = min(be, ask + 1.0*ATR)`.
+  - Stateless ratchet: the current SL already encodes the best price so far; no peak is stored.
+  - Send only if the candidate **tightens** the stop (LONG: `new > sl`; SHORT: `new < sl`, or there is no SL) by
+    at least `TRAIL_MIN_STEP_ATR*ATR` (break-even move always sent), rounded to the symbol's digits.
+  - Broker rules: the new SL must be at least `max(trade_stops_level, trade_freeze_level)*point` away from the
+    closing price; if too close, clamp to that distance and send only if it still tightens. TP is kept as is.
+  - Request: `TRADE_ACTION_SLTP` with `position`, `symbol`, `sl`, `tp`, `magic`. A failed modify is noted on the
+    dashboard and retried on the next tick. **A stop is never loosened**, never set on the wrong side of price,
+    and non-bot positions are never touched. Any exception → note and skip (the existing stop stays).
+- Telegram (demo/live): one message per position when its stop first reaches break-even or better
+  (`"🔒 Profit locked\n{label}: {symbol} {direction} stop moved to {sl} (entry {open})."`). Not on every trail step.
+- Interaction: a locked stop counts as zero open risk in `RiskGuard` (already specified), freeing room for new
+  trades. AI KEEP decisions never reset the stop. A modify racing a CLOSE fails harmlessly (position gone).
+- Dashboard: the risk panel shows how many positions have a locked stop; `state()["trailing"]` lists
+  `{symbol, direction, sl, locked}` per bot position.
+- MockMT5 gains `TRADE_ACTION_SLTP` support and a way for tests to move a symbol's price.
+
+### Journal: trailing-aware scoring
+
+- Each scored setup also gets `trail_outcome` and `trail_r`, replaying the same rule on closed M15 candles:
+  per candle, first check the stop as it stood at the candle's open (LOSS/WIN by sign of locked R, same-candle
+  conflicts resolve against us as for the fixed score), then update the stop from that candle's high (LONG) or
+  low (SHORT). TP still ends the trade. Expiry at 48 h scores partial R at the last close.
+- Stats rows gain `trail_avg_r` and `trail_total_r`; the scorecard shows them beside the fixed-stop numbers.
+- This is a candle-level approximation of a 5-second live rule; it is labelled as such on the dashboard.
+
 ### Speed
 
 - `NewsHub.collect()` fetches all providers (and both FRED series) concurrently with a `ThreadPoolExecutor`; cache and
@@ -228,6 +271,10 @@ Existing suite updated for the new risk defaults; Node-dependent test skips when
 - Daily stop uses whole-account equity; state keyed by mode + login + server.
 - Journal de-duplicates: one OPEN signal per instrument + side + mode.
 - REVERSE whose open leg is blocked ends flat (`REVERSE_CLOSED_ONLY`).
+
+- Trailing (2026-12-22): break-even = entry ± spread; trailing runs in the 5 s account loop with ATR cached per M15
+  bar; minimum step 0.1 ATR to avoid order spam; one Telegram message per position at break-even; also active in
+  preview so it can be seen on the mock.
 
 ## Left to the builder
 

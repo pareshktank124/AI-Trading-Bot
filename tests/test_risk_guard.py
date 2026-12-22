@@ -158,3 +158,80 @@ def test_status_lists_blackouts_and_limits(env):
     assert st["limits"]["max_open_positions"] == config.MAX_OPEN_POSITIONS
     assert len(st["blackouts"]) == 1 and st["blackouts"][0]["active"] is False
     assert st["calendar_age_minutes"] == 0
+
+
+# ---------------------------------------------------------------- daily loss stop
+from conftest import Notifier
+
+
+def daily_env(tmp_path=None, mode="demo", mt5=None, clock=None, notifier=None):
+    clock = clock or Clock()
+    mt5 = mt5 or MockMT5(now_fn=clock)
+    path = tmp_path / "risk_state.json" if tmp_path else None
+    g = RiskGuard(mt5, MAGIC, mode, notifier=notifier, state_path=path, now_fn=clock)
+    g.update_calendar([], clock())
+    return g, mt5, clock
+
+
+def test_daily_stop_triggers_at_threshold():
+    n = Notifier()
+    g, mt5, clock = daily_env(notifier=n)
+    assert g.entry_block("EURUSD") is None          # day starts at 10 000
+    mt5.balance = 9701
+    assert g.entry_block("EURUSD") is None
+    mt5.balance = 9700
+    why = g.entry_block("EURUSD")
+    assert why and why.startswith("Daily loss stop")
+    for _ in range(3):
+        g.entry_block("EURUSD"); g.update_account()
+    assert len(n.sent) == 1 and n.sent[0].startswith("⛔ DAILY LOSS STOP\nDEMO: equity 9700.00 is 3.00% below")
+    mt5.balance = 9900                               # recovering does not lift the stop the same day
+    assert g.entry_block("EURUSD")
+    assert g.status()["daily"]["stopped"] is True
+
+
+def test_daily_stop_persists_across_restart(tmp_path):
+    g, mt5, clock = daily_env(tmp_path)
+    g.update_account(); mt5.balance = 9000
+    assert g.entry_block("EURUSD")
+    g2, *_ = daily_env(tmp_path, mt5=mt5, clock=clock)
+    mt5.balance = 9990
+    assert g2.entry_block("EURUSD").startswith("Daily loss stop")
+
+
+def test_daily_stop_resets_next_utc_day():
+    g, mt5, clock = daily_env()
+    g.update_account(); mt5.balance = 9000
+    assert g.entry_block("EURUSD")
+    clock.t += 15 * 3600                              # 10:00 → 01:00 next day
+    g.update_calendar([], clock())
+    assert g.entry_block("EURUSD") is None
+    assert g.status()["daily"]["start_equity"] == 9000
+
+
+def test_state_keyed_by_mode_and_account(tmp_path):
+    g, mt5, clock = daily_env(tmp_path)
+    g.update_account(); mt5.balance = 9000
+    assert g.entry_block("EURUSD")
+    live, *_ = daily_env(tmp_path, mode="live", mt5=mt5, clock=clock)
+    assert live.entry_block("EURUSD") is None
+    other = MockMT5(now_fn=clock, login=123456, balance=9000)
+    g3, *_ = daily_env(tmp_path, mt5=other, clock=clock)
+    assert g3.entry_block("EURUSD") is None
+
+
+def test_corrupt_state_file_starts_fresh(tmp_path, caplog):
+    (tmp_path / "risk_state.json").write_text("{not json")
+    g, mt5, clock = daily_env(tmp_path)
+    assert g.entry_block("EURUSD") is None
+    assert any("risk state" in r.getMessage().lower() for r in caplog.records)
+
+
+def test_account_unavailable_or_zero_equity_blocks():
+    g, mt5, clock = daily_env()
+    real = mt5.account_info
+    mt5.account_info = lambda: None
+    assert g.entry_block("EURUSD") == "MT5 account data unavailable; entry blocked."
+    mt5.account_info = real
+    mt5.balance = 0
+    assert g.entry_block("EURUSD") == "MT5 account data unavailable; entry blocked."

@@ -6,7 +6,7 @@ import logging
 import os
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from . import config
 
@@ -95,8 +95,45 @@ class RiskGuard:
                 return f"News blackout: {e.get('currency')} {e.get('title')} at {hhmm} UTC."
         return None
 
+    # ------------------------------------------------------------------ daily loss stop
+    def update_account(self, now=None):
+        now = self.now() if now is None else now
+        with self.lock:
+            acct = self.mt5.account_info()
+            equity = float(getattr(acct, "equity", 0) or 0) if acct is not None else 0.0
+            if acct is None or equity <= 0:
+                self.account_ok, self.equity = False, None
+                return
+            key = f"{self.mode}:{acct.login}@{acct.server}"
+            day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
+            rec = self.state.get(key)
+            if not rec or rec.get("day") != day or not rec.get("start_equity", 0) > 0:
+                rec = {"day": day, "start_equity": equity, "stopped": False}
+                self.state[key] = rec
+                self._save()
+            self.daily, self.account_ok, self.equity = rec, True, equity
+            start = rec["start_equity"]
+            pct = (start - equity) / start * 100.0
+            if not rec["stopped"] and pct >= config.DAILY_LOSS_STOP_PERCENT - EPS:
+                rec.update(stopped=True, stopped_at=datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds"),
+                           reason=f"equity {equity:.2f} was {pct:.2f}% below today's start {start:.2f}")
+                self._save()
+                log.warning("daily loss stop triggered: %s", rec["reason"])
+                if self.notifier is not None:
+                    label = "LIVE" if self.mode == "live" else "DEMO"
+                    self.notifier.send(f"⛔ DAILY LOSS STOP\n{label}: equity {equity:.2f} is {pct:.2f}% below today's "
+                                       f"start {start:.2f}.\nNo new trades until 00:00 UTC. Open positions keep their stops.")
+
     def _daily_block(self, now):
-        return None              # daily loss stop: see update_account
+        self.update_account(now)
+        if not self.account_ok:
+            return "MT5 account data unavailable; entry blocked."
+        if self.daily["stopped"]:
+            start = self.daily["start_equity"]
+            pct = (start - self.equity) / start * 100.0
+            return (f"Daily loss stop: equity is {pct:.2f}% below today's start; "
+                    f"no new trades until 00:00 UTC.")
+        return None
 
     def _entry_block(self, canon, now):
         why = self._daily_block(now)
@@ -180,8 +217,36 @@ class RiskGuard:
             return out
 
     def _daily_status(self):
-        return None
+        if not self.daily or not self.account_ok:
+            return None
+        start = self.daily["start_equity"]
+        return {"day": self.daily["day"], "start_equity": round(start, 2), "equity": round(self.equity, 2),
+                "pnl_pct": round((self.equity - start) / start * 100.0, 3),
+                "stop_pct": config.DAILY_LOSS_STOP_PERCENT, "stopped": bool(self.daily["stopped"])}
 
     # ------------------------------------------------------------------ persistence (daily stop)
     def _load(self):
-        return {}
+        if not self.state_path:
+            return {}
+        try:
+            with open(self.state_path, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("not an object")
+            return {k: v for k, v in data.items() if isinstance(v, dict)}
+        except FileNotFoundError:
+            return {}
+        except Exception as e:
+            log.warning("risk state file unreadable (%s); starting fresh for today", type(e).__name__)
+            return {}
+
+    def _save(self):
+        if not self.state_path:
+            return
+        try:
+            tmp = f"{self.state_path}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.state, f, indent=1, sort_keys=True)
+            os.replace(tmp, self.state_path)
+        except Exception as e:
+            log.warning("risk state could not be saved (%s)", type(e).__name__)

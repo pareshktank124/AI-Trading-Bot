@@ -187,6 +187,11 @@ class Engine:
                             candles=[{"t": c["time"] - off, "o": c["open"], "h": c["high"], "l": c["low"], "c": c["close"]}
                                      for c in snap["m15"][-50:]])
         names = list(snaps)
+        if self.journal is not None:
+            off, now = self.data.clock.offset, self.clock()
+            for n in names:
+                self._journal(lambda n=n: self.journal.score(
+                    n, self.s.mode, [dict(c, time=c["time"] - off) for c in snaps[n]["m15"]], now))
         if not names:
             self._stage("news", "skipped", "No eligible instruments; no news or AI calls made.")
             for k in ("technical", "risk", "execution"):
@@ -266,6 +271,7 @@ class Engine:
         if not cands:
             self._stage("risk", "skipped", "No valid LONG/SHORT setup; no AI call made.")
             self._stage("execution", "skipped", "No orders to send.")
+            self._record(cid, names, tech, snaps, atrs, by)
             return self._finish(cyc, t0, "No valid setups.")
         self._stage("risk", "active", f"Reviewing {len(cands)} candidates…")
         positions, expected = {}, {}
@@ -301,7 +307,26 @@ class Engine:
         st = [by[n]["execution"]["status"] for n in cands]
         self._stage("execution", "failed" if any(s in ("REJECTED", "UNKNOWN", "BLOCKED", "REVERSE_FAILED", "CLOSE_FAILED") for s in st) else "done",
                     ", ".join(f"{n}:{by[n]['execution']['status']}" for n in cands))
+        self._record(cid, names, tech, snaps, atrs, by)
         return self._finish(cyc, t0, "Scan complete.")
+
+    # ------------------------------------------------------------------ journal
+    def _journal(self, fn):
+        try:
+            return fn()
+        except Exception as e:
+            log.exception("journal error")
+            self.note(f"Journal error: {type(e).__name__}", "warn")
+
+    def _record(self, cid, names, tech, snaps, atrs, by):
+        if self.journal is None:
+            return
+        now = self.clock()
+        for n in names:
+            if tech[n]["setup"] in ("LONG", "SHORT"):
+                self._journal(lambda n=n: self.journal.record(
+                    cid, self.s.mode, n, snaps[n]["broker_symbol"], tech[n], snaps[n]["bid"], snaps[n]["ask"],
+                    atrs[n], by[n].get("decision"), by[n].get("execution"), now))
 
     def _ai_stage(self, cyc, stage, system, payload, validate, fallback):
         cyc["ai_calls"] += 1
@@ -321,6 +346,11 @@ class Engine:
                 "decision": None, "execution": None}
 
     def _finish(self, cyc, t0, summary):
+        if self.journal is not None:
+            st = self._journal(lambda: self.journal.stats(self.s.mode))
+            if st is not None:
+                with self.lock:
+                    self.journal_stats = st
         cyc["finished_at"] = iso(self.clock())
         cyc["summary"] = summary
         for i in cyc["instruments"]:

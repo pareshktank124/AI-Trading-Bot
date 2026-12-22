@@ -199,3 +199,44 @@ def test_state_exposes_risk():
     eng.refresh_account()
     st = eng.state()
     assert st["risk"]["limits"]["max_open_positions"] == 3 and st["risk"]["daily"]["stopped"] is False
+
+
+# ---------------------------------------------------------------- journal wiring
+def test_cycle_records_valid_setups_only():
+    eng, *_ = make(ai=FakeAI(tech=long_for(["EURUSD"])))
+    run(eng)
+    st = eng.journal.stats("demo")
+    assert st["open"] == 1 and eng.state()["journal"]["open"] == 1
+    row = eng.journal.rows("demo")[0]
+    assert row["canonical"] == "EURUSD" and row["taken"] == 1 and row["atr"] > 0
+
+
+def test_observe_mode_records_not_taken():
+    eng, mt5, *_ = make(mode="observe", ai=FakeAI(tech=long_for(["EURUSD"])))
+    run(eng)
+    row = eng.journal.rows("observe")[0]
+    hit = [{"time": row["created_at"], "high": row["tp"] + 0.001, "low": row["entry"], "close": row["tp"]}]
+    eng.journal.score("EURUSD", "observe", hit, row["created_at"] + 900)
+    assert eng.journal.stats("observe")["not_taken"]["wins"] == 1
+
+
+def test_cycle_scores_with_utc_candles():
+    eng, mt5, *_ = make(ai=FakeAI(tech=long_for(["EURUSD"])))
+    seen = {}
+    real = eng.journal.score
+    def spy(canon, mode, candles, now):
+        seen[canon] = (candles, now)
+        return real(canon, mode, candles, now)
+    eng.journal.score = spy
+    run(eng)
+    candles, now = seen["EURUSD"]
+    assert candles[-1]["time"] < now <= candles[-1]["time"] + 2 * 900       # server offset removed
+
+
+def test_journal_error_does_not_break_cycle():
+    eng, *_ = make(ai=FakeAI(tech=long_for(["EURUSD"])))
+    def boom(*a, **k): raise RuntimeError("disk full")
+    eng.journal.record = boom
+    b = run(eng)
+    assert b["EURUSD"]["execution"]["status"] == "FILLED"
+    assert any("Journal error" in l["msg"] for l in eng.state()["log"])

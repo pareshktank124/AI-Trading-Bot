@@ -373,3 +373,12 @@ def test_preview_news_has_fresh_calendar_timestamp():
     import time as _t
     b = PreviewNews().collect()
     assert b["calendar"] == [] and abs(b["calendar_fetched_at"] - _t.time()) < 5
+
+
+def test_sim_never_touches_journal():
+    eng, *_ = make()
+    before = eng.journal.stats("demo")
+    simulation.Simulation().run(delay=0)
+    assert eng.journal.stats("demo") == before
+    assert "journal" not in simulation.__dict__ and "risk_guard" not in simulation.__dict__
+    assert "TradeJournal" not in simulation.__dict__ and "RiskGuard" not in simulation.__dict__

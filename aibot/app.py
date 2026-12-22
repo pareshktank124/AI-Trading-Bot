@@ -12,6 +12,7 @@ from .market_data import MarketData
 from .mt5_exec import Executor, LockedMT5
 from .news import NewsHub
 from .risk_guard import RiskGuard
+from .journal import TradeJournal
 from .simulation import Simulation
 from .server import serve
 from .single_instance import AlreadyRunning, acquire
@@ -72,7 +73,10 @@ def build(s):
         ai, news = DeepSeekClient(s.deepseek_api_key, s.deepseek_model, url=s.deepseek_api_base or None), NewsHub()
         if not s.deepseek_api_key:
             log.warning("DEEPSEEK_API_KEY is not set; scans will fail at the AI stages.")
-    eng = Engine(s, mt5, data, ex, ai, news, notifier, audit_path=settings_mod.RUNTIME / "audit.jsonl", guard=guard)
+    journal = TradeJournal(settings_mod.RUNTIME / "journal.sqlite3")
+    eng = Engine(s, mt5, data, ex, ai, news, notifier, audit_path=settings_mod.RUNTIME / "audit.jsonl", guard=guard,
+                 journal=journal)
+    eng.journal_stats = journal.stats(s.mode)         # scorecard survives restarts
     return eng, notifier, raw
 
 

@@ -12,6 +12,7 @@ from aibot.market_data import MarketData
 from aibot.mock_mt5 import MockMT5
 from aibot.mt5_exec import Executor
 from aibot.risk_guard import RiskGuard
+from aibot.journal import TradeJournal
 from aibot.engine import status_text
 from aibot.settings import Settings
 
@@ -103,7 +104,7 @@ def make(mode="demo", clock=None, ai=None, news=None, mt5=None, settings_kw=None
     news = news or FakeNews()
     if getattr(news, "clock", "n/a") is None:
         news.clock = clock
-    eng = Engine(s, mt5, data, ex, ai, news, notifier, clock=clock, guard=guard)
+    eng = Engine(s, mt5, data, ex, ai, news, notifier, clock=clock, guard=guard, journal=TradeJournal())
     data.calibrate_clock(clock())          # a healthy feed at start-up, as in real use
     return eng, mt5, ai, notifier, clock
 

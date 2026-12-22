@@ -1,8 +1,9 @@
 """Loads .env and environment variables. Secrets never leave this object."""
 import os
+import re
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / "runtime"
@@ -30,6 +31,14 @@ def resolve_mt5_path(raw):
     raw = (raw or "").strip().strip('"')
     if not raw:
         return None
+    if os.name != "nt" and re.match(r"^[A-Za-z]:[\\/]", raw):
+        # A Windows path inside Wine (macOS): it can't be checked on disk here.
+        w = PureWindowsPath(raw)
+        if w.suffix.lower() == ".exe":
+            return str(w)
+        if w.name.lower().startswith("terminal"):
+            return str(w.with_name(w.name + ".exe"))
+        return str(w / "terminal64.exe")
     p = Path(raw)
     if p.is_dir():
         p = p / "terminal64.exe"

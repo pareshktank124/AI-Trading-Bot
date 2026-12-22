@@ -450,3 +450,14 @@ def test_blank_env_values_use_defaults_without_warnings(tmp_path):
     env.write_text((ROOT / ".env.example").read_text())
     s = settings.load(env_path=env, environ={})
     assert s.warnings == () and s.port == 8765 and s.bridge_port == 8766 and s.magic == 8765001
+
+
+def test_windows_mt5_path_resolves_on_any_os():
+    # On macOS the terminal lives inside Wine, so the Windows folder from .env.example
+    # cannot be checked with is_dir(); it must still mean ...\terminal64.exe.
+    exe = r"C:\Program Files\MetaTrader 5\terminal64.exe"
+    assert settings.resolve_mt5_path(r"C:\Program Files\MetaTrader 5") == exe
+    assert settings.resolve_mt5_path("C:\\Program Files\\MetaTrader 5\\") == exe
+    assert settings.resolve_mt5_path(exe) == exe
+    assert settings.resolve_mt5_path(r"C:\Program Files\MetaTrader 5\terminal64") == exe
+    assert settings.resolve_mt5_path("D:/MT5") == r"D:\MT5\terminal64.exe"

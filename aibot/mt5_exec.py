@@ -54,8 +54,8 @@ def size_volume(balance, risk_pct, loss_per_lot, info):
 
 
 class Executor:
-    def __init__(self, mt5, data, mode, magic, notifier=None, now_fn=time.time, sleep=time.sleep):
-        self.mt5, self.data, self.mode, self.magic = mt5, data, mode, magic
+    def __init__(self, mt5, data, mode, magic, notifier=None, now_fn=time.time, sleep=time.sleep, guard=None):
+        self.mt5, self.data, self.mode, self.magic, self.guard = mt5, data, mode, magic, guard
         self.notifier, self.now, self.sleep = notifier, now_fn, sleep
         self.bound = None                 # (login, server) first verified in this process
         self.halted = None                # sticky reason (account switch); cleared only by restart
@@ -260,6 +260,10 @@ class Executor:
         vol, why, risk_money = size_volume(bal, risk_pct, loss, info)
         if why:
             return {"status": "SKIPPED", "detail": why}
+        if self.guard is not None:
+            why = self.guard.check_new_entry(canonical, "BUY" if buy else "SELL", vol * loss, self.now())
+            if why:
+                return {"status": "BLOCKED", "detail": why}
         req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": sym, "volume": vol, "type": otype, "price": price,
                "sl": sl, "tp": tp, "deviation": dev, "magic": self.magic, "comment": "AiBot",
                "type_time": mt5.ORDER_TIME_GTC}

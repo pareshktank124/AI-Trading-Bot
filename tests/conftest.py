@@ -11,6 +11,8 @@ from aibot.engine import Engine
 from aibot.market_data import MarketData
 from aibot.mock_mt5 import MockMT5
 from aibot.mt5_exec import Executor
+from aibot.risk_guard import RiskGuard
+from aibot.engine import status_text
 from aibot.settings import Settings
 
 TUE = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc).timestamp()
@@ -74,10 +76,12 @@ def short_for(names):
 
 
 class FakeNews:
-    def __init__(self, fail=False): self.fail = fail
+    def __init__(self, fail=False, calendar=None, clock=None):
+        self.fail, self.calendar, self.clock = fail, calendar, clock
     def collect(self, now=None):
         return {"sources": [{"name": "fake", "ok": not self.fail, "fetched_at": "t", "error": "down" if self.fail else None, "count": 1}],
-                "all_failed": self.fail, "calendar": [], "yields": {}, "headlines": [{"title": "x"}]}
+                "all_failed": self.fail, "calendar": self.calendar or [],
+                "calendar_fetched_at": self.clock() if self.clock else None, "yields": {}, "headlines": [{"title": "x"}]}
 
 
 class Notifier:
@@ -92,9 +96,14 @@ def make(mode="demo", clock=None, ai=None, news=None, mt5=None, settings_kw=None
     s = Settings(mode=mode, **(settings_kw or {}))
     data = MarketData(mt5)
     notifier = notifier if notifier is not None else Notifier()
-    ex = Executor(mt5, data, mode, s.magic, notifier if mode in ("demo", "live") else None, now_fn=clock, sleep=lambda x: None)
+    alerts = notifier if mode in ("demo", "live") else None
+    guard = RiskGuard(mt5, s.magic, mode, alerts, None, now_fn=clock)
+    ex = Executor(mt5, data, mode, s.magic, alerts, now_fn=clock, sleep=lambda x: None, guard=guard)
     ai = ai or FakeAI()
-    eng = Engine(s, mt5, data, ex, ai, news or FakeNews(), notifier, clock=clock)
+    news = news or FakeNews()
+    if getattr(news, "clock", "n/a") is None:
+        news.clock = clock
+    eng = Engine(s, mt5, data, ex, ai, news, notifier, clock=clock, guard=guard)
     data.calibrate_clock(clock())          # a healthy feed at start-up, as in real use
     return eng, mt5, ai, notifier, clock
 

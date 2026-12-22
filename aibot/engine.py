@@ -29,6 +29,8 @@ class PreviewNews:
 def status_text(i):
     if not i["eligibility"]["ok"]:
         return "Skipped: " + i["eligibility"]["reason"]
+    if i.get("blocked"):
+        return "Blocked: " + i["blocked"]
     ex = i.get("execution") or {}
     if ex.get("status") and ex["status"] != "NO_ORDER":
         return f"{ex['status']}: {ex.get('detail', '')}".strip()
@@ -42,9 +44,13 @@ def status_text(i):
 
 
 class Engine:
-    def __init__(self, settings, mt5, data, executor, ai, news, notifier=None, clock=time.time, audit_path=None):
+    def __init__(self, settings, mt5, data, executor, ai, news, notifier=None, clock=time.time, audit_path=None,
+                 guard=None, journal=None):
         self.s, self.mt5, self.data, self.exe, self.ai, self.news = settings, mt5, data, executor, ai, news
         self.notifier, self.clock, self.audit_path = notifier, clock, audit_path
+        self.guard, self.journal = guard, journal
+        self.risk_status = None
+        self.journal_stats = None
         self.lock = threading.RLock()
         self.interval = config.SCAN_INTERVAL_MINUTES
         self.risk = config.RISK_PERCENT
@@ -204,6 +210,21 @@ class Engine:
             for k in ("technical", "risk", "execution"):
                 self._stage(k, "skipped", "Stopped: news stage could not complete.")
             return self._finish(cyc, t0, "News stage could not complete; no AI calls made.")
+        if self.guard is not None:
+            now = self.clock()
+            self.guard.update_calendar(bundle["calendar"], bundle.get("calendar_fetched_at"))
+            for n in list(names):
+                if self.exe.bot_positions(snaps[n]["broker_symbol"]):
+                    continue              # an open bot position is always reviewed (it may need closing)
+                why = self.guard.entry_block(n, now)
+                if why:
+                    by[n]["blocked"] = why
+                    names.remove(n)
+            if not names:
+                self._stage("news", "skipped", "All eligible instruments blocked by risk limits; no AI calls made.")
+                for k in ("technical", "risk", "execution"):
+                    self._stage(k, "skipped", "Blocked by risk limits.")
+                return self._finish(cyc, t0, "All eligible instruments blocked by risk limits; zero AI calls.")
         news = self._ai_stage(cyc, "news", agents.NEWS_SYSTEM,
                               {"instruments": names, "calendar": bundle["calendar"], "yields": bundle["yields"],
                                "headlines": [h["title"] for h in bundle["headlines"]][:40]},
@@ -348,6 +369,14 @@ class Engine:
     def refresh_account(self):
         try:
             snap = self.exe.account_snapshot()
+            if self.guard is not None:
+                try:
+                    self.guard.update_account()
+                    rs = self.guard.status()
+                except Exception as e:
+                    rs = {"error": f"Risk status unavailable ({type(e).__name__})."}
+                with self.lock:
+                    self.risk_status = rs
             ok, why = self.exe.account_check() if self.s.mode != "observe" else (True, None)
             with self.lock:
                 self.account = snap
@@ -391,6 +420,8 @@ class Engine:
                                [self._with_text(self._blank(n)) for n in config.INSTRUMENTS],
                 "cycle": {k: v for k, v in cyc.items() if k != "instruments"} if cyc else None,
                 "log": list(self.logbuf)[-100:],
+                "risk": self.risk_status,
+                "journal": self.journal_stats,
             }
 
     def _with_text(self, i):

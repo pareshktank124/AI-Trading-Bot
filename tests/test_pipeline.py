@@ -169,3 +169,33 @@ def test_audit_log_written_without_secrets(tmp_path):
     txt = eng.audit_path.read_text()
     assert "sk-SECRET123" not in txt and '"EURUSD"' in txt and "pullback to EMA20" in txt
     assert "sk-SECRET123" not in str(eng.state())
+
+
+# ---------------------------------------------------------------- risk guard wiring
+def soon(minutes, currency="USD", impact="High"):
+    at = datetime.fromtimestamp(TUE + minutes * 60, timezone.utc).isoformat(timespec="minutes")
+    return {"kind": "scheduled_event", "scheduled_at": at, "currency": currency, "title": "CPI m/m", "impact": impact}
+
+
+def test_blackout_drops_instrument_before_ai():
+    eng, mt5, ai, *_ = make(ai=FakeAI(tech=long_for(["EURUSD"])), news=FakeNews(calendar=[soon(5)]))
+    b = run(eng)
+    assert ai.total == 0 and "order_send" not in mt5.calls
+    eligible = [i for i in b.values() if i["eligibility"]["ok"]]
+    assert eligible and all(status_text(i).startswith("Blocked: News blackout") for i in eligible)
+    assert "risk limits" in eng.cycle["summary"].lower()
+
+
+def test_blocked_instrument_excluded_from_payload():
+    eng, mt5, ai, *_ = make(news=FakeNews(calendar=[soon(5, "JPY")]))
+    b = run(eng)
+    sent = ai.payloads["news"]["instruments"]
+    assert "USDJPY" not in sent and "EURUSD" in sent
+    assert b["USDJPY"]["blocked"].startswith("News blackout")
+
+
+def test_state_exposes_risk():
+    eng, *_ = make()
+    eng.refresh_account()
+    st = eng.state()
+    assert st["risk"]["limits"]["max_open_positions"] == 3 and st["risk"]["daily"]["stopped"] is False

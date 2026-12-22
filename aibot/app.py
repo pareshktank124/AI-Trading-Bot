@@ -11,6 +11,7 @@ from .engine import Engine, PreviewNews
 from .market_data import MarketData
 from .mt5_exec import Executor, LockedMT5
 from .news import NewsHub
+from .risk_guard import RiskGuard
 from .simulation import Simulation
 from .server import serve
 from .single_instance import AlreadyRunning, acquire
@@ -62,14 +63,16 @@ def build(s):
     mt5 = LockedMT5(raw)
     data = MarketData(mt5)
     notifier = TelegramNotifier(s.telegram_token, s.telegram_chat_id)
-    ex = Executor(mt5, data, s.mode, s.magic, notifier if s.mode in ("demo", "live") else None)
+    alerts = notifier if s.mode in ("demo", "live") else None
+    guard = RiskGuard(mt5, s.magic, s.mode, alerts, settings_mod.RUNTIME / "risk_state.json")
+    ex = Executor(mt5, data, s.mode, s.magic, alerts, guard=guard)
     if s.mode == "preview":
         ai, news = PreviewAI(), PreviewNews()
     else:
         ai, news = DeepSeekClient(s.deepseek_api_key, s.deepseek_model, url=s.deepseek_api_base or None), NewsHub()
         if not s.deepseek_api_key:
             log.warning("DEEPSEEK_API_KEY is not set; scans will fail at the AI stages.")
-    eng = Engine(s, mt5, data, ex, ai, news, notifier, audit_path=settings_mod.RUNTIME / "audit.jsonl")
+    eng = Engine(s, mt5, data, ex, ai, news, notifier, audit_path=settings_mod.RUNTIME / "audit.jsonl", guard=guard)
     return eng, notifier, raw
 
 

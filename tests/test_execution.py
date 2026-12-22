@@ -246,3 +246,33 @@ def test_locked_mt5_forwards_positional_and_keyword_calls():
     assert m.pos_only(3) == 6
     assert m.kw_only(symbol="EURUSDm") == "EURUSDm"
     assert m.both(2, symbol="USDCHFm") == (2, "USDCHFm")
+
+
+# ---------------------------------------------------------------- risk guard at execution
+def test_existing_position_still_reviewed_when_blocked():
+    at = datetime.fromtimestamp(TUE + 300, timezone.utc).isoformat(timespec="minutes")
+    cal = [{"kind": "scheduled_event", "scheduled_at": at, "currency": "USD", "title": "NFP", "impact": "High"}]
+    eng, mt5, ai, notifier, _ = make(ai=FakeAI(tech=long_for(["EURUSD"]), risk={"decisions": {"EURUSD": {"action": "REVERSE", "reason": "flip"}}}),
+                                     news=FakeNews(calendar=cal))
+    old = mt5.add_foreign_position("EURUSDm", 1, 0.1, magic=eng.s.magic)
+    old.sl = 1.5                                                     # protected short
+    ex = run(eng)["EURUSD"]["execution"]
+    assert ex["status"] == "REVERSE_CLOSED_ONLY" and "News blackout" in ex["detail"]
+    assert eng.exe.bot_positions("EURUSDm") == []
+
+
+def test_currency_cap_blocks_third_usd_trade_at_execution():
+    eng, mt5, *_ = make(ai=FakeAI(tech=long_for(["EURUSD", "GBPUSD", "AUDUSD"])))
+    b = run(eng)
+    assert b["EURUSD"]["execution"]["status"] == "FILLED" and b["GBPUSD"]["execution"]["status"] == "FILLED"
+    assert b["AUDUSD"]["execution"]["status"] == "BLOCKED" and "USD" in b["AUDUSD"]["execution"]["detail"]
+
+
+def test_close_never_blocked_by_daily_stop():
+    eng, mt5, ai, notifier, _ = make(ai=FakeAI(tech=long_for(["EURUSD"]), risk={"decisions": {"EURUSD": {"action": "CLOSE", "reason": "exit"}}}))
+    bot = mt5.add_foreign_position("EURUSDm", 0, 0.1, magic=eng.s.magic)
+    bot.sl = 0.5
+    eng.refresh_account()                                            # today's start equity: 10 000
+    mt5.balance = 9500
+    assert eng.exe.guard.entry_block("NASDAQ").startswith("Daily loss stop")
+    assert run(eng)["EURUSD"]["execution"]["status"] == "CLOSED"

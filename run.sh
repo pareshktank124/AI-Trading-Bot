@@ -74,6 +74,14 @@ args=(-m aibot.app)
 app_pid=$!
 caffeinate -i -w "$app_pid" &             # keep the Mac awake while the bot runs
 set +e
+# Watch the bridge too: if it dies, exit so launchd (KeepAlive) restarts the whole stack.
+while kill -0 "$app_pid" 2>/dev/null; do
+  if [ -n "$bridge_pid" ] && ! kill -0 "$bridge_pid" 2>/dev/null; then
+    echo "The MT5 bridge exited; stopping the bot (see runtime/bridge.log)."
+    exit 1
+  fi
+  sleep 5
+done
 wait "$app_pid"
 rc=$?
 app_pid=""

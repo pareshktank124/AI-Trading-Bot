@@ -461,3 +461,9 @@ def test_windows_mt5_path_resolves_on_any_os():
     assert settings.resolve_mt5_path(exe) == exe
     assert settings.resolve_mt5_path(r"C:\Program Files\MetaTrader 5\terminal64") == exe
     assert settings.resolve_mt5_path("D:/MT5") == r"D:\MT5\terminal64.exe"
+
+
+def test_run_sh_stops_when_the_bridge_dies():
+    # launchd only restarts run.sh; run.sh must exit when the bridge it started exits.
+    run = (ROOT / "run.sh").read_text()
+    assert 'kill -0 "$bridge_pid"' in run and 'kill -0 "$app_pid"' in run

@@ -172,3 +172,81 @@ def test_build_mt5_requires_token():
     from aibot.settings import Settings
     with pytest.raises(SystemExit, match="MT5_BRIDGE_TOKEN"):
         app.build_mt5(Settings(mode="demo", mt5_bridge=True))
+
+
+class InitGated(MockMT5):
+    """Like the real MetaTrader5 module: nothing answers until initialize() ran in this process."""
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.ready, self.init_calls = False, []
+
+    def initialize(self, *a, **k):
+        self.ready = True
+        self.init_calls.append(k)
+        return True
+
+    def account_info(self):
+        return super().account_info() if self.ready else None
+
+
+def _serve(obj, port=0):
+    server = srvmod.serve(obj, TOKEN, port=port)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_restarted_bridge_gets_initialize_replayed():
+    first = InitGated(now_fn=Clock())
+    s1 = _serve(first)
+    port = s1.server_address[1]
+    c = BridgeMT5("127.0.0.1", port, TOKEN, timeout=5)
+    assert c.initialize(path=r"C:\Program Files\MetaTrader 5\terminal64.exe") is True
+    assert c.account_info().balance == 10000
+    c._sock.shutdown(socket.SHUT_RDWR)            # the bridge process died ...
+    s1.shutdown(); s1.server_close()
+    second = InitGated(now_fn=Clock())            # ... and run.sh/launchd started a fresh one
+    s2 = _serve(second, port)
+    try:
+        assert c.account_info().balance == 10000
+        assert second.init_calls == [{"path": r"C:\Program Files\MetaTrader 5\terminal64.exe"}]
+    finally:
+        c.close(); s2.shutdown(); s2.server_close()
+
+
+class Slow(MockMT5):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.account_calls = self.orders_run = 0
+
+    def account_info(self):
+        self.account_calls += 1
+        import time; time.sleep(1.5)
+        return super().account_info()
+
+    def order_send(self, req):
+        self.orders_run += 1
+        return super().order_send(req)
+
+
+def test_timed_out_requests_are_not_retried_or_run_late():
+    import time
+    mock = Slow(now_fn=Clock())
+    server = _serve(mock)
+    c = BridgeMT5("127.0.0.1", server.server_address[1], TOKEN, timeout=0.4, order_timeout=0.6)
+    try:
+        with pytest.raises(BridgeError, match="timed out"):
+            c.account_info()                       # slow read: give up, do not queue a second copy
+        with pytest.raises(BridgeError):
+            c.order_send({"action": 1, "symbol": "EURUSDm", "volume": 0.1, "type": 0, "price": 1.0})
+        time.sleep(2.5)                            # the stale read finishes on the bridge ...
+        assert mock.account_calls == 1
+        assert mock.orders_run == 0 and mock.positions == []   # ... and the abandoned order never runs
+    finally:
+        c.close(); server.shutdown(); server.server_close()
+
+
+def test_order_and_initialize_calls_get_longer_timeouts():
+    c = BridgeMT5("127.0.0.1", 1, TOKEN, timeout=30)
+    assert c._timeout_for("account_info") == 30
+    assert c._timeout_for("order_send") >= 60 and c._timeout_for("order_check") >= 60
+    assert c._timeout_for("initialize") >= 120

@@ -14,6 +14,7 @@ import os
 import socketserver
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -101,8 +102,18 @@ def serve(mt5, token, host="127.0.0.1", port=8766):
                         result = constants(mt5)
                     elif fn in ALLOWED:
                         args, kwargs = decode(req.get("args") or []), decode(req.get("kwargs") or {})
-                        with lock:
+                        deadline = req.get("deadline")
+                        wait = -1 if deadline is None else max(0.0, float(deadline) - time.time())
+                        if not lock.acquire(timeout=wait):
+                            self.reply({"ok": False, "error": f"not executed: {fn} expired waiting for MT5"})
+                            continue
+                        try:
+                            if deadline is not None and time.time() >= float(deadline):
+                                self.reply({"ok": False, "error": f"not executed: {fn} expired waiting for MT5"})
+                                continue
                             result = getattr(mt5, fn)(*args, **kwargs)
+                        finally:
+                            lock.release()
                     else:
                         self.reply({"ok": False, "error": f"function not allowed: {fn!r}"})
                         continue

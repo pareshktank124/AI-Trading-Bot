@@ -3,6 +3,7 @@ aibot/mt5_bridge_server.py running under MetaTrader 5 for Mac's Wine. See that f
 import json
 import socket
 import threading
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ from .mock_mt5 import MockMT5
 from .mt5_bridge_server import ALLOWED, decode as _decode_args
 
 NO_RETRY = frozenset({"order_send", "order_check"})    # never resend something that may have reached the broker
+INIT_TIMEOUT = 120         # a first start of the terminal under Wine/Rosetta can be slow
 
 
 class BridgeError(RuntimeError):
@@ -41,10 +43,11 @@ def _decode(obj):
 
 
 class BridgeMT5:
-    def __init__(self, host="127.0.0.1", port=8766, token="", timeout=30):
-        self._addr, self._token, self._timeout = (host, port), token, timeout
+    def __init__(self, host="127.0.0.1", port=8766, token="", timeout=30, order_timeout=60):
+        self._addr, self._token, self._timeout, self._order_timeout = (host, port), token, timeout, order_timeout
         self._sock = self._rf = None
         self._consts = {}
+        self._init = None              # (args, kwargs) of initialize(), replayed after every reconnect
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ module-like surface
@@ -72,8 +75,17 @@ class BridgeMT5:
         self._sock = self._rf = None
 
     # ------------------------------------------------------------------ transport
+    def _timeout_for(self, fn):
+        if fn in NO_RETRY:
+            return max(self._order_timeout, self._timeout)
+        return max(INIT_TIMEOUT, self._timeout) if fn == "initialize" else self._timeout
+
     def _roundtrip(self, fn, args, kwargs):
-        line = json.dumps({"token": self._token, "fn": fn, "args": _encode(list(args)), "kwargs": _encode(kwargs)})
+        t = self._timeout_for(fn)
+        # The bridge refuses to start the call after the deadline, so nothing runs once we have given up.
+        line = json.dumps({"token": self._token, "fn": fn, "args": _encode(list(args)), "kwargs": _encode(kwargs),
+                           "deadline": time.time() + t})
+        self._sock.settimeout(t)
         self._sock.sendall((line + "\n").encode())
         resp = self._rf.readline()
         if not resp:
@@ -86,6 +98,8 @@ class BridgeMT5:
         msg = self._roundtrip("__constants__", (), {})
         self._check(msg)
         self._consts = dict(msg["result"])
+        if self._init is not None:     # a restarted bridge has a fresh, uninitialized MetaTrader5 module
+            self._roundtrip("initialize", *self._init)
 
     def _check(self, msg):
         if msg.get("ok"):
@@ -103,10 +117,16 @@ class BridgeMT5:
                 try:
                     if self._sock is None:
                         self._connect()
+                    if fn == "initialize":
+                        self._init = (args, kwargs)
                     msg = self._roundtrip(fn, args, kwargs)
                     break
                 except BridgeError:
                     raise
+                except socket.timeout:
+                    # The call may still be running on the bridge; a retry would only queue a second copy.
+                    self.close()
+                    raise BridgeError(f"MT5 bridge timed out on {fn}; is MetaTrader 5 responding?") from None
                 except (OSError, ValueError) as e:            # ConnectionError and socket.timeout are OSErrors
                     self.close()
                     if i == attempts - 1:

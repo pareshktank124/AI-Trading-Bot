@@ -49,7 +49,7 @@
         <input id="in-interval" class="mono" type="number" inputmode="numeric" min="1" max="240" step="1">
       </label>
       <label class="field">Risk per trade (%)
-        <input id="in-risk" class="mono" type="number" inputmode="decimal" min="0.1" max="10" step="0.1">
+        <input id="in-risk" class="mono" type="number" inputmode="decimal" min="0.1" max="2" step="0.1">
       </label>
       <button id="b-apply" class="btn">Apply</button>
       <span id="ctl-msg" class="msg mono" role="status"></span>
@@ -63,6 +63,18 @@
   <section class="panel pipeline" aria-label="Pipeline">
     <ol id="pipe" class="pipe"></ol>
   </section>
+
+  <div class="split lower real-only">
+    <section id="risk" class="panel real-only" aria-label="Risk limits">
+      <h2>Risk limits</h2>
+      <div id="risk-body"></div>
+    </section>
+    <section id="score" class="panel real-only" aria-label="Signal scorecard">
+      <h2>Signal scorecard</h2>
+      <p class="note">Scores are simulated from candles, not broker fills. Trailing results replay the rule on 15-minute candles.</p>
+      <div id="score-body" class="scroll"></div>
+    </section>
+  </div>
 
   <div class="split">
     <section class="panel watch" aria-label="Watchlist">

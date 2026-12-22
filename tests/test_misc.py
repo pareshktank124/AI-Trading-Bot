@@ -382,3 +382,22 @@ def test_sim_never_touches_journal():
     assert eng.journal.stats("demo") == before
     assert "journal" not in simulation.__dict__ and "risk_guard" not in simulation.__dict__
     assert "TradeJournal" not in simulation.__dict__ and "RiskGuard" not in simulation.__dict__
+
+
+def test_dashboard_has_risk_and_score_panels():
+    html = (ROOT / "aibot/static/index.html").read_text(); js = (ROOT / "aibot/static/app.js").read_text()
+    css = (ROOT / "aibot/static/style.css").read_text()
+    assert 'id="risk"' in html and 'id="score"' in html and html.count("real-only") >= 2
+    assert "Scores are simulated from candles, not broker fills." in html
+    assert "renderRisk" in js and "renderScore" in js and "Stops locked" in js and "innerHTML" not in js
+    assert 'body[data-view="sim"] .real-only{display:none}' in css
+    assert 'max="2"' in html and 'max="10"' not in html
+
+
+def test_api_state_has_risk_journal_and_trailing(srv):
+    eng, port = srv
+    eng.refresh_account()
+    st, raw = call(port, "GET", "/api/state")
+    body = json.loads(raw)
+    assert st == 200 and {"risk", "journal", "trailing"} <= set(body)
+    assert body["risk"]["limits"]["max_open_positions"] == 3

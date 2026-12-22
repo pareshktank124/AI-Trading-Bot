@@ -60,6 +60,8 @@ function render() {
     if (c.execution_ok === false && c.detail && !st.execution_halted) msgs.push(['bad', c.detail]);
     (st.warnings || []).forEach((w) => msgs.push(['', w]));
     if (st.telegram && st.telegram.last_error) msgs.push(['bad', st.telegram.last_error]);
+    const d = st.risk && st.risk.daily;
+    if (d && d.stopped) msgs.push(['bad', 'Daily loss stop hit: equity is ' + Math.abs(d.pnl_pct).toFixed(2) + '% below today\'s start. No new trades until 00:00 UTC; open positions keep their stops.']);
     if (st.mode === 'preview') msgs.push(['', 'Preview mode: synthetic data and a local stand-in model. No credentials are used and no broker is contacted.']);
     const sc = st.scheduler;
     $('in-interval').min = sc.min_interval; $('in-interval').max = sc.max_interval;
@@ -84,6 +86,47 @@ function render() {
     h('div', { class: 'dot', 'aria-hidden': 'true' }, p.status === 'done' ? '✓' : i + 1),
     h('h3', {}, p.name), h('p', { 'aria-label': p.name + ' ' + p.status }, p.status === 'idle' ? 'Idle' : (p.summary || p.status)))));
   renderWatch(st); renderBrief(st); renderPositions(st); renderLog(st);
+  if (real) { renderRisk(st); renderScore(st); }
+}
+
+const pct = (v, dp = 2) => v == null ? '–' : v.toFixed(dp) + '%';
+const sgnPct = (v) => v == null ? '–' : (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+const fmtR = (v) => v == null ? '–' : (v > 0 ? '+' : '') + v.toFixed(2) + 'R';
+const stat = (k, v, cls) => h('div', { class: 'stat' }, h('span', { class: 'k' }, k), h('span', { class: 'v mono ' + (cls || '') }, v));
+
+function renderRisk(st) {
+  const r = st.risk, body = $('risk-body');
+  if (!r) { body.replaceChildren(h('p', { class: 'dim' }, 'Waiting for the first account refresh.')); return; }
+  const L = r.limits || {}, d = r.daily, tr = st.trailing || [];
+  const locked = tr.filter((t) => t.locked).length;
+  const kids = [h('div', { class: 'rgrid' },
+    stat('Positions', (r.positions == null ? '–' : r.positions) + ' / ' + L.max_open_positions, r.positions >= L.max_open_positions ? 'bad' : ''),
+    stat('Open risk', pct(r.total_pct) + ' / ' + L.max_total_risk_percent + '%', r.total_pct >= L.max_total_risk_percent ? 'bad' : ''),
+    stat('Today (UTC)', d ? sgnPct(d.pnl_pct) + ' · stop −' + d.stop_pct + '%' : 'unavailable', d && d.stopped ? 'bad' : d && d.pnl_pct < 0 ? 'neg' : d && d.pnl_pct > 0 ? 'pos' : ''),
+    stat('Calendar', r.calendar_age_minutes == null ? 'unavailable' : Math.round(r.calendar_age_minutes) + ' min old', r.calendar_age_minutes == null ? 'bad' : ''),
+    stat('Stops locked', tr.length ? locked + ' of ' + tr.length + ' positions' : 'no positions', locked ? 'pos' : ''))];
+  if (r.error) kids.push(h('p', { class: 'msg bad' }, r.error));
+  const cap = L.max_currency_risk_percent, groups = Object.entries(r.groups || {});
+  kids.push(h('h3', { class: 'k' }, 'Net exposure by currency / asset (cap ' + cap + '%)'));
+  kids.push(groups.length ? h('div', { class: 'bars' }, ...groups.map(([g, v]) => {
+    const w = Math.min(100, Math.abs(v) / cap * 100), bad = Math.abs(v) > 0.8 * cap;
+    return h('div', { class: 'barrow mono' }, h('span', {}, g), h('div', { class: 'track' }, h('div', { class: 'fill' + (bad ? ' bad' : ''), style: 'width:' + w.toFixed(0) + '%' })), h('span', { class: bad ? 'bad' : '' }, sgnPct(v)));
+  })) : h('p', { class: 'dim' }, 'No open exposure.'));
+  const bl = r.blackouts || [];
+  kids.push(h('h3', { class: 'k' }, 'News blackouts (next 3 h)'));
+  kids.push(bl.length ? h('ul', { class: 'blist mono' }, ...bl.map((b) => h('li', { class: b.active ? 'bad' : '' }, (b.active ? 'ACTIVE · ' : '') + b.currency + ' ' + b.title + ' at ' + fmtT(b.at)))) : h('p', { class: 'dim' }, 'None scheduled.'));
+  body.replaceChildren(...kids);
+}
+
+function renderScore(st) {
+  const j = st.journal, body = $('score-body');
+  if (!j) { body.replaceChildren(h('p', { class: 'dim' }, 'No setups recorded yet.')); return; }
+  const row = (name, r) => h('tr', {}, h('td', {}, name), h('td', { class: 'num' }, r.signals), h('td', { class: 'num' }, r.win_rate == null ? '–' : pct(r.win_rate * 100, 0)),
+    h('td', { class: 'num' }, fmtR(r.avg_r)), h('td', { class: 'num' }, fmtR(r.total_r)), h('td', { class: 'num' }, fmtR(r.trail_avg_r)), h('td', { class: 'num' }, fmtR(r.trail_total_r)));
+  const rows = [row('All setups', j.overall), row('Taken', j.taken), row('Not taken', j.not_taken), ...Object.entries(j.by_instrument || {}).map(([n, r]) => row(n, r))];
+  body.replaceChildren(h('table', {},
+    h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', { class: 'num' }, 'Scored'), h('th', { class: 'num' }, 'Win rate'), h('th', { class: 'num' }, 'Avg R'), h('th', { class: 'num' }, 'Total R'), h('th', { class: 'num' }, 'Trail avg R'), h('th', { class: 'num' }, 'Trail total R'))),
+    h('tbody', {}, ...rows)), h('p', { class: 'note' }, j.open + ' setup' + (j.open === 1 ? '' : 's') + ' still open.'));
 }
 
 function newsCell(n) { if (!n) return h('span', { class: 'st dim' }, '–'); const c = n.bias === 'BULLISH' ? 'bull' : n.bias === 'BEARISH' ? 'bear' : n.bias === 'UNAVAILABLE' ? 'bad' : ''; return h('span', { class: 'st ' + c }, n.bias); }

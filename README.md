@@ -26,7 +26,7 @@ Copy `.env.example` to `.env` (the launcher does this for you).
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional alerts. |
 
 MT5 passwords, login numbers and server names are **not** configured: the bot uses the terminal's signed-in session.
-Interval (15 min), risk (5 % of balance), symbol aliases, weekend symbols and the Forex Factory URL live in `aibot/config.py`.
+Interval (15 min), risk (1 % of balance, dashboard maximum 2 %), the risk limits below, symbol aliases, weekend symbols and the Forex Factory URL live in `aibot/config.py`.
 The dashboard can lower the interval to 1 minute and change risk; both apply from the next scan (risk is captured once per cycle).
 
 ### Modes and account safety
@@ -67,11 +67,54 @@ Limitation: auto-detect cannot know the truth if the terminal starts with an alr
 5. **Risk Manager** (1 call, only if a valid setup exists): OPEN / KEEP / CLOSE / REVERSE / SKIP, validated against the
    bot's actual positions. Missing or invalid decisions send no order.
 6. **Execution (Python only)**: re-checks account, mode, permissions, weekend and quote freshness, re-reads positions and
-   pending orders, protects manual/other-strategy trades (everything is scoped to your magic number and exact tickets;
+   pending orders, re-checks every risk limit with the real order size (see **Risk limits**), protects manual/other-strategy trades (everything is scoped to your magic number and exact tickets;
    netting accounts with foreign exposure on the symbol are skipped), checks drift, stop distance and tick size, sizes with
    `order_calc_profit` (balance x risk %, rounded **down** to the volume step, minimum lot above risk = skip), runs
    `order_check`, sends with broker-side SL/TP, and classifies the result. Timeouts/unknown results are never retried; the
    symbol is blocked for an hour and you are told to verify in MT5. Reversal closes first, confirms flat, then opens.
+
+Between steps 1 and 2 the **risk limits** are checked: an instrument with no bot position that could not open a trade
+anyway (daily stop, news blackout, position or risk caps) is dropped before the AI calls and shown as "Blocked: …".
+News providers are fetched **in parallel**, so a slow source no longer delays the others.
+
+## Risk limits
+Enforced in Python, all in `aibot/config.py`. They only ever block **new entries**: closing a position and the closing
+leg of a reversal are never blocked. Any error or missing input blocks the entry (fail closed) and says why.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `RISK_PERCENT` / `MAX_RISK_PERCENT` | 1 % / 2 % | Risk per trade (price to stop) and the dashboard maximum. |
+| `MAX_OPEN_POSITIONS` | 3 | Bot positions open at once. |
+| `MAX_TOTAL_RISK_PERCENT` | 3 % | Sum of open risk across bot positions, measured from the current price to each stop. A stop already in profit counts 0. |
+| `MAX_CURRENCY_RISK_PERCENT` | 2 % | Net risk on one currency or asset group (`EXPOSURE`). Long EURUSD + long GBPUSD is a 2 % USD short, so a third USD short is blocked; a trade that reduces the net exposure is allowed. Gold, crypto (BTC and ETH as one group), oil and Nasdaq are their own groups. |
+| `DAILY_LOSS_STOP_PERCENT` | 3 % | When equity is this far below the UTC day's starting equity, no new trades until 00:00 UTC. Kept in `runtime/risk_state.json` per mode and account, so a restart does not reset it. One Telegram alert (demo/live). |
+| `NEWS_BLACKOUT_MINUTES_BEFORE` / `_AFTER` | 15 / 15 | No new entries around high-impact Forex Factory events for the instrument's currencies (`NEWS_CURRENCIES`; gold, crypto, oil and Nasdaq follow USD). |
+| `CALENDAR_MAX_AGE_HOURS` | 12 | If the calendar is missing or older than this, new entries are blocked (the blackout can't be checked). |
+
+A bot position with no stop loss blocks all new entries until it has one.
+
+## Break-even and trailing stop
+Every account refresh (5 s) the bot checks its own open positions, with no AI call:
+- once a trade is **0.5 ATR** in profit (`TRAIL_START_ATR`, M15 ATR 14), its stop moves to entry ± the current spread,
+  so the worst case is roughly break-even;
+- after that the stop follows **1 ATR** behind price (`TRAIL_DISTANCE_ATR`), moving only when it improves by at least
+  0.1 ATR (`TRAIL_MIN_STEP_ATR`).
+
+A stop is only ever tightened: never loosened, never placed on the wrong side of price or inside the broker's minimum
+distance, and trades the bot did not open are never touched. It runs in demo, live and preview, not in observe, and only
+on the verified account. MT5 offers no server-side trailing stop through its API, so trailing only happens **while the
+bot is running**; the last stop it set stays with the broker. Telegram sends one "Profit locked" message per trade.
+
+## Trade journal
+Every valid LONG/SHORT setup the model proposes is recorded in `runtime/journal.sqlite3`, whether it was traded or not,
+and scored on later closed M15 candles:
+- **WIN** if the target is reached, **LOSS** if the stop is (both in one candle counts as a loss), **EXPIRED** after
+  48 h (`SIGNAL_MAX_HOURS`) with the partial result; shorts include the spread. Results are in R (multiples of the risk).
+- Each setup is also replayed with the break-even + trailing rule, so the scorecard shows whether trailing helps.
+- Setups whose candle history doesn't reach back to the signal (e.g. the bot was off for days) are excluded.
+
+The dashboard scorecard splits results into all / taken / not taken and per instrument, for the current mode. Scores
+are simulated from candles, not broker fills; the trailing replay is a 15-minute approximation of the 5-second rule.
 
 **Pause** blocks any order not yet sent by an in-flight cycle at its next execution check (a request already at MT5 can still fill).
 A manual **Run scan** started after pausing runs normally.
@@ -97,6 +140,8 @@ per-instrument news/technical/risk reasoning, decisions and broker outcomes; sec
 ## Dashboard notes
 Real / Sim switch: Real shows the configured bot and MT5 account data; Sim is a separate scripted playback on mock data
 and never calls DeepSeek, MT5 or Telegram. Switching views does not start/pause the background scheduler (Sim says so).
+The Real view also shows **Risk limits** (positions, open risk, net exposure bars, today's P&L against the daily stop,
+calendar age, upcoming blackouts, how many stops are locked in profit) and the **Signal scorecard**.
 Trade Brief arrows (and Left/Right keys) cycle all 12 instruments in watchlist order, wrapping at the ends.
 
 ## Tests
@@ -104,7 +149,8 @@ Trade Brief arrows (and Left/Right keys) cycle all 12 instruments in watchlist o
 .\.venv\Scripts\python -m pytest tests -q
 ```
 Covers eligibility, stale/frozen quotes, zero-AI cycles, validation, sizing, duplicate/netting protection, account switch,
-failed reversals, unknown outcomes, pause, Telegram formatting/authorization, Sim isolation, HTTP guards, and secret leakage,
+failed reversals, unknown outcomes, pause, risk limits, daily stop, news blackout, trailing stop, trade journal scoring,
+Telegram formatting/authorization, Sim isolation, HTTP guards, and secret leakage,
 using a mock MT5. The navigation helper is tested with Node if available.
 
 ## Migrating to another PC

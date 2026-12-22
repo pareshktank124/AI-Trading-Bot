@@ -338,3 +338,38 @@ def test_dashboard_accessibility_and_design_tokens():
     assert 'aria-label="Previous instrument"' in html and 'aria-label="Next instrument"' in html and 'id="b-count"' in html
     assert 'tabindex' in js and "ArrowLeft" in js and "ArrowRight" in js and "innerHTML" not in js     # untrusted text never parsed as HTML
     assert "127.0.0.1" not in js
+
+
+def test_news_providers_fetched_concurrently():
+    import time as _t
+    def slow(url):
+        _t.sleep(0.3)
+        raise OSError("down")
+    t0 = _t.time()
+    news.NewsHub(fetch=slow).collect()
+    assert _t.time() - t0 < 1.0          # 7 URLs one after another would take 2.1 s
+
+
+def test_calendar_last_good_kept_on_failure():
+    cal = json.dumps([{"title": "CPI", "country": "USD", "impact": "High",
+                       "date": "2026-12-01T11:00:00+00:00", "forecast": "", "previous": ""}])
+    state = {"ff_up": True}
+    def fetch(url):
+        if "faireconomy" in url and state["ff_up"]:
+            return cal
+        raise OSError("down")
+    hub = news.NewsHub(fetch=fetch, ttl=0.001)
+    t = datetime(2026, 12, 1, 10, tzinfo=timezone.utc)
+    first = hub.collect(t)
+    state["ff_up"] = False
+    second = hub.collect(datetime(2026, 12, 1, 10, 0, 5, tzinfo=timezone.utc))
+    assert first["calendar"] and second["calendar"] == first["calendar"]
+    assert second["calendar_fetched_at"] == first["calendar_fetched_at"] == t.timestamp()
+    assert {s["name"]: s["ok"] for s in second["sources"]}["forexfactory"] is False
+
+
+def test_preview_news_has_fresh_calendar_timestamp():
+    from aibot.engine import PreviewNews
+    import time as _t
+    b = PreviewNews().collect()
+    assert b["calendar"] == [] and abs(b["calendar_fetched_at"] - _t.time()) < 5

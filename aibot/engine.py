@@ -22,7 +22,8 @@ class PreviewNews:
     def collect(self, now=None):
         t = iso()
         return {"sources": [{"name": "preview", "ok": True, "fetched_at": t, "error": None, "count": 0}],
-                "all_failed": False, "calendar": [], "yields": {}, "headlines": []}
+                "all_failed": False, "calendar": [], "calendar_fetched_at": time.time(),
+                "yields": {}, "headlines": []}
 
 
 def status_text(i):

@@ -7,8 +7,10 @@ import re
 import ssl
 import time
 import urllib.parse
+import threading
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -85,10 +87,12 @@ def parse_rss(text, source):
 class NewsHub:
     def __init__(self, fetch=http_get, ttl=None):
         self.fetch, self.ttl = fetch, ttl or config.NEWS_CACHE_SECONDS
-        self.cache = {}   # name -> dict(ok, fetched_at, error, items, ts)
+        self.cache = {}   # name -> dict(ok, fetched_at, ok_ts, error, items, ts)
+        self._lock = threading.Lock()
 
     def _provider(self, name, fn, now_ts):
-        c = self.cache.get(name)
+        with self._lock:
+            c = self.cache.get(name)
         if c and now_ts - c["ts"] < self.ttl and c["ok"]:
             return c
         try:
@@ -99,27 +103,35 @@ class NewsHub:
             log.warning("news provider %s failed: %s", name, rec["error"])
         rec["ts"] = now_ts
         rec["fetched_at"] = iso(now_ts) if rec["ok"] else (c or {}).get("fetched_at")
-        self.cache[name] = rec
+        rec["ok_ts"] = now_ts if rec["ok"] else (c or {}).get("ok_ts")
+        with self._lock:
+            self.cache[name] = rec
         return rec
+
+    def _fred(self, pool):
+        futs = [pool.submit(lambda l=label, s=sid: parse_fred(self.fetch(config.FRED_URL.format(series=s)), l))
+                for label, sid in config.FRED_SERIES.items()]
+        out = []
+        for f in futs:
+            out += f.result()
+        return out
 
     def collect(self, now=None):
         now = now or datetime.now(timezone.utc)
         t = now.timestamp()
-        P = self._provider
-        ff = P("forexfactory", lambda: parse_forex_factory(self.fetch(config.FOREX_FACTORY_URL), now), t)
-        fred_items = {}
-
-        def fred():
-            allitems = []
-            for label, sid in config.FRED_SERIES.items():
-                allitems += parse_fred(self.fetch(config.FRED_URL.format(series=sid)), label)
-            return allitems
-        fr = P("fred", fred, t)
         q = urllib.parse.urlencode({"query": config.GDELT_QUERY, "mode": "artlist", "format": "json",
                                     "maxrecords": 30, "timespan": "1d", "sort": "datedesc"})
-        gd = P("gdelt", lambda: parse_gdelt(self.fetch(f"{config.GDELT_URL}?{q}")), t)
-        feeds = {n: P(n, (lambda u=u, n=n: parse_rss(self.fetch(u), n.upper())), t)
-                 for n, u in config.RSS_FEEDS.items()}
+        jobs = {"forexfactory": lambda: parse_forex_factory(self.fetch(config.FOREX_FACTORY_URL), now),
+                "gdelt": lambda: parse_gdelt(self.fetch(f"{config.GDELT_URL}?{q}"))}
+        for n, u in config.RSS_FEEDS.items():
+            jobs[n] = (lambda u=u, n=n: parse_rss(self.fetch(u), n.upper()))
+        workers = len(jobs) + 1 + len(config.FRED_SERIES)
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="news") as pool:
+            futs = {n: pool.submit(self._provider, n, fn, t) for n, fn in jobs.items()}
+            futs["fred"] = pool.submit(self._provider, "fred", lambda: self._fred(pool), t)
+            got = {n: f.result() for n, f in futs.items()}
+        ff, fr, gd = got["forexfactory"], got["fred"], got["gdelt"]
+        feeds = {n: got[n] for n in config.RSS_FEEDS}
         recs = {"forexfactory": ff, "fred": fr, "gdelt": gd, **feeds}
         sources = [{"name": n, "ok": r["ok"], "fetched_at": r.get("fetched_at"), "error": r["error"],
                     "count": len(r["items"])} for n, r in recs.items()]
@@ -128,5 +140,6 @@ class NewsHub:
             yields.setdefault(it["series"], []).append(it)
         headlines = gd["items"] + [h for n in feeds for h in feeds[n]["items"]]
         return {"sources": sources, "all_failed": not any(r["ok"] for r in recs.values()),
-                "calendar": ff["items"] if ff["ok"] else [], "yields": yields if fr["ok"] else {},
+                "calendar": ff["items"], "calendar_fetched_at": ff.get("ok_ts"),
+                "yields": yields if fr["ok"] else {},
                 "headlines": headlines[:60]}

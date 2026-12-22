@@ -415,3 +415,13 @@ def test_empty_or_unparseable_calendar_is_a_failure(body):
     g = RiskGuard(MockMT5(now_fn=lambda: t.timestamp()), 8765001, "demo", now_fn=lambda: t.timestamp())
     g.update_calendar(b["calendar"], b["calendar_fetched_at"])
     assert g.entry_block("EURUSD") == "Economic calendar unavailable; news blackout cannot be checked."
+
+
+def test_settings_bridge_defaults(tmp_path):
+    s = settings.load(env_path=tmp_path / "none", environ={"MT5_BRIDGE": "1", "MT5_BRIDGE_TOKEN": "t0k"})
+    assert s.mt5_bridge is True and s.bridge_token == "t0k" and "t0k" in s.secrets and s.bridge_port == 8766
+    assert settings.load(env_path=tmp_path / "none", environ={"MT5_BRIDGE": "0"}).mt5_bridge is False
+    s = settings.load(env_path=tmp_path / "none", environ={"MT5_BRIDGE_PORT": "abc"})
+    assert s.bridge_port == 8766 and any("MT5_BRIDGE_PORT" in w for w in s.warnings)
+    import sys as _sys
+    assert settings.load(env_path=tmp_path / "none", environ={}).mt5_bridge is (_sys.platform == "darwin")

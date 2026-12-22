@@ -108,7 +108,10 @@ def make(mode="demo", clock=None, ai=None, news=None, mt5=None, settings_kw=None
     trailing = TrailingStop(mt5, data, ex, mode, alerts, now_fn=clock)
     eng = Engine(s, mt5, data, ex, ai, news, notifier, clock=clock, guard=guard, journal=TradeJournal(),
                  trailing=trailing)
-    data.calibrate_clock(clock())          # a healthy feed at start-up, as in real use
+    try:
+        data.calibrate_clock(clock())      # a healthy feed at start-up, as in real use
+    except Exception:
+        pass                               # e.g. an unreachable MT5 bridge; the engine copes the same way
     return eng, mt5, ai, notifier, clock
 
 

@@ -46,10 +46,26 @@ def setup_logging(s):
     logging.basicConfig(level=logging.INFO, handlers=[fh, sh], force=True)
 
 
+WINE_TERMINAL = r"C:\Program Files\MetaTrader 5\terminal64.exe"
+
+
 def build_mt5(s):
     if s.mode == "preview":
         from .mock_mt5 import MockMT5
         return MockMT5()
+    if s.mt5_bridge:
+        if not s.bridge_token:
+            raise SystemExit("MT5_BRIDGE_TOKEN is not set; run ./run.sh to create one.")
+        from .mt5_bridge import BridgeError, BridgeMT5
+        mt5 = BridgeMT5("127.0.0.1", s.bridge_port, s.bridge_token)
+        try:
+            if not mt5.initialize(path=s.mt5_path or WINE_TERMINAL):
+                log.error("MT5 initialize failed through the bridge: %s. Is MetaTrader 5 open and signed in?",
+                          mt5.last_error())
+        except BridgeError as e:
+            log.error("MT5 bridge not reachable at 127.0.0.1:%s (%s). The dashboard will show MT5 as disconnected "
+                      "until it is.", s.bridge_port, e)
+        return mt5
     try:
         import MetaTrader5 as mt5
     except ImportError:

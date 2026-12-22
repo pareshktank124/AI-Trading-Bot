@@ -1,5 +1,6 @@
 """Loads .env and environment variables. Secrets never leave this object."""
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -58,11 +59,14 @@ class Settings:
     port: int = 8765
     telegram_token: str = ""
     telegram_chat_id: str = ""
+    mt5_bridge: bool = False          # macOS: reach MT5 through aibot/mt5_bridge_server.py under Wine
+    bridge_port: int = 8766
+    bridge_token: str = ""
     warnings: tuple = ()
 
     @property
     def secrets(self):
-        return [s for s in (self.deepseek_api_key, self.telegram_token) if s]
+        return [s for s in (self.deepseek_api_key, self.telegram_token, self.bridge_token) if s]
 
     def public(self):
         return {"mode": self.mode, "model": self.deepseek_model, "magic": self.magic,
@@ -92,6 +96,12 @@ def load(env_path=None, environ=None):
     if not 1 <= port <= 65535:
         warnings.append("BOT_PORT out of range; using 8765.")
         port = 8765
+    bridge_port = as_int("MT5_BRIDGE_PORT", 8766)
+    if not 1 <= bridge_port <= 65535:
+        warnings.append("MT5_BRIDGE_PORT out of range; using 8766.")
+        bridge_port = 8766
+    flag = (data.get("MT5_BRIDGE") or "").strip().lower()
+    bridge = sys.platform == "darwin" if flag == "" else flag in ("1", "true", "yes", "on")
     return Settings(
         deepseek_api_key=(data.get("DEEPSEEK_API_KEY") or "").strip(),
         deepseek_model=(data.get("DEEPSEEK_MODEL") or "deepseek-flash").strip(),
@@ -100,4 +110,5 @@ def load(env_path=None, environ=None):
         mode=mode, magic=as_int("BOT_MAGIC", 8765001), port=port,
         telegram_token=(data.get("TELEGRAM_BOT_TOKEN") or "").strip(),
         telegram_chat_id=(data.get("TELEGRAM_CHAT_ID") or "").strip(),
+        mt5_bridge=bridge, bridge_port=bridge_port, bridge_token=(data.get("MT5_BRIDGE_TOKEN") or "").strip(),
         warnings=tuple(warnings))

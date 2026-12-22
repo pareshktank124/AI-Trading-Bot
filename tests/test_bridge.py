@@ -141,3 +141,34 @@ def test_bad_requests_refused_server_survives(bridge):
     data, tail = raw(port, b"x" * (5 * 1024 * 1024) + b"\n")
     assert tail == b""
     assert c.account_info().balance == 10000
+
+
+# ---------------------------------------------------------------- the bot over the bridge
+from conftest import FakeAI, long_for, make, by
+
+
+def test_full_cycle_through_bridge(bridge):
+    c, mock, port, server, clock = bridge
+    eng, _, ai, *_ = make(mt5=c, clock=clock, ai=FakeAI(tech=long_for(["EURUSD"])))
+    assert eng.run_scan_blocking("test")
+    assert by(eng)["EURUSD"]["execution"]["status"] == "FILLED"
+    p = mock.positions[0]
+    mock.quote_override[p.symbol] = (round(p.price_open + 0.0100, 5), round(p.price_open + 0.0101, 5))
+    eng.refresh_account()
+    assert p.sl > p.price_open and eng.state()["trailing"][0]["locked"] is True
+
+
+def test_engine_survives_bridge_down():
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    dead = BridgeMT5("127.0.0.1", port, TOKEN, timeout=2)
+    eng, _, ai, *_ = make(mt5=dead)
+    eng.refresh_account()
+    assert eng.state()["connection"]["status"] == "disconnected"
+    assert eng.run_scan_blocking("test") and ai.total == 0
+
+
+def test_build_mt5_requires_token():
+    from aibot import app
+    from aibot.settings import Settings
+    with pytest.raises(SystemExit, match="MT5_BRIDGE_TOKEN"):
+        app.build_mt5(Settings(mode="demo", mt5_bridge=True))

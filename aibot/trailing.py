@@ -44,6 +44,7 @@ class TrailingStop:
         self.mt5, self.data, self.exe, self.mode, self.notifier, self.now = mt5, data, executor, mode, notifier, now_fn
         self.seen, self.alerted = set(), set()
         self.atr_cache = {}            # broker symbol -> (M15 bar index, atr)
+        self.retry_after = {}          # ticket -> ts; back-off after a rejected or failed stop change
         self.last = []
 
     def _atr(self, sym, now):
@@ -71,6 +72,8 @@ class TrailingStop:
                 log.warning("trailing error on %s: %s", p["symbol"], e)
                 r = {"ticket": p["ticket"], "symbol": p["symbol"], "old_sl": p["sl"], "new_sl": None, "ok": False,
                      "detail": f"Trailing error ({type(e).__name__})"}
+            if r and not r["ok"]:
+                self.retry_after[p["ticket"]] = now + config.TRAIL_RETRY_SECONDS
             if r:
                 results.append(r)
             sl = r["new_sl"] if r and r["ok"] else p["sl"]
@@ -79,6 +82,7 @@ class TrailingStop:
         live = {p["ticket"] for p in positions}
         self.seen &= live
         self.alerted &= live
+        self.retry_after = {t: v for t, v in self.retry_after.items() if t in live}
         self.last = status
         return results
 
@@ -92,6 +96,8 @@ class TrailingStop:
             self.seen.add(ticket)
             if was_locked:
                 self.alerted.add(ticket)          # locked before we saw it: no alert
+        if now < self.retry_after.get(ticket, 0):
+            return None
         tick, why = self.data.fresh_quote(sym, now)
         if why:
             return None
@@ -99,6 +105,8 @@ class TrailingStop:
         if not atr:
             return None
         bid, ask = float(tick.bid), float(tick.ask)
+        if ask - bid > config.TRAIL_MAX_SPREAD_ATR * atr + EPS:
+            return None                       # abnormal spread: a break-even now would sit next to the market
         new = trail_target(side, op, sl, bid, ask, atr)
         if new is None:
             return None

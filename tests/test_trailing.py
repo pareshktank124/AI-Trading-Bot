@@ -131,6 +131,8 @@ def test_failed_modify_retried_next_tick():
     quote(mt5, 1.1030)
     r = ts.tick()
     assert r[0]["ok"] is False and "10006" in r[0]["detail"] and p.sl == 1.0985 and not n.sent
+    later = ts.exe.now() + 61
+    ts.now = mt5.now_fn = (lambda: later)
     r = ts.tick()
     assert r[0]["ok"] and p.sl == pytest.approx(1.1020)
 
@@ -185,3 +187,27 @@ def test_engine_skips_trailing_when_account_check_fails():
     mt5.trade_mode = mt5.ACCOUNT_TRADE_MODE_REAL          # demo mode on a real account: execution not allowed
     eng.refresh_account()
     assert p.sl == old and mt5.calls.get("order_send", 0) == 0
+
+
+def test_spread_spike_does_not_choke_breakeven():
+    ts, mt5, p, n = setup()
+    quote(mt5, 1.1006, spread=0.0008)                    # 0.6 ATR in profit but spread is 0.8 ATR
+    assert ts.tick() == [] and p.sl == 1.0985
+    ts2, mt52, p2, _ = setup(side="SELL")
+    quote(mt52, 1.0986, spread=0.0008)                  # ask 1.0994
+    assert ts2.tick() == [] and p2.sl == 1.1015
+    quote(mt5, 1.1006, spread=0.0001)                   # spread back to normal: break-even goes through
+    assert ts.tick()[0]["ok"] and p.sl == pytest.approx(1.1001)
+
+
+def test_rejected_modify_backs_off_before_retry():
+    ts, mt5, p, n = setup()
+    mt5.send_script = [NS(retcode=10027, comment="AutoTrading disabled by client")]
+    quote(mt5, 1.1030)
+    assert ts.tick()[0]["ok"] is False
+    before = sends(mt5)
+    ts.tick()
+    assert sends(mt5) == before                          # no resend 5 s later
+    ts.now = lambda: ts.exe.now() + 61
+    mt5.now_fn = ts.now
+    assert ts.tick(ts.now())[0]["ok"] and p.sl == pytest.approx(1.1020)

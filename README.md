@@ -101,7 +101,9 @@ Every account refresh (5 s) the bot checks its own open positions, with no AI ca
   0.1 ATR (`TRAIL_MIN_STEP_ATR`).
 
 A stop is only ever tightened: never loosened, never placed on the wrong side of price or inside the broker's minimum
-distance, and trades the bot did not open are never touched. It runs in demo, live and preview, not in observe, and only
+distance, and trades the bot did not open are never touched. While the spread is abnormally wide (over 0.25 ATR,
+`TRAIL_MAX_SPREAD_ATR`, e.g. at news or rollover) it waits instead of moving the stop, and after the broker rejects a
+stop change it waits 60 s before trying that trade again. It runs in demo, live and preview, not in observe, and only
 on the verified account. MT5 offers no server-side trailing stop through its API, so trailing only happens **while the
 bot is running**; the last stop it set stays with the broker. Telegram sends one "Profit locked" message per trade.
 

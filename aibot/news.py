@@ -40,13 +40,17 @@ def iso(ts):
 
 
 def parse_forex_factory(text, now):
-    events = []
-    for e in json.loads(text):
-        if str(e.get("impact", "")).lower() not in ("high", "medium"):
-            continue
+    raw = json.loads(text)
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("calendar is empty or not a list")     # fail: the news blackout must not silently turn off
+    events, parsed = [], 0
+    for e in raw:
         try:
             when = datetime.fromisoformat(str(e["date"]))
-        except (KeyError, ValueError):
+        except (KeyError, TypeError, ValueError):
+            continue
+        parsed += 1
+        if str(e.get("impact", "")).lower() not in ("high", "medium"):
             continue
         if not (now - timedelta(hours=6) <= when <= now + timedelta(days=3)):
             continue
@@ -54,6 +58,8 @@ def parse_forex_factory(text, now):
                        "currency": clean(e.get("country"), 8), "title": clean(e.get("title"), 100),
                        "impact": clean(e.get("impact"), 8), "forecast": clean(e.get("forecast"), 20),
                        "previous": clean(e.get("previous"), 20)})
+    if not parsed:
+        raise ValueError("no calendar entry has a readable date")
     events.sort(key=lambda x: x["scheduled_at"])
     return events[:40]
 

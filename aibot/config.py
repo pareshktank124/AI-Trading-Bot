@@ -27,6 +27,8 @@ TRAIL_START_ATR = 0.5            # profit (in M15 ATR) at which the stop first m
 TRAIL_DISTANCE_ATR = 1.0         # then the stop follows this far behind price
 TRAIL_MIN_STEP_ATR = 0.1         # skip moves smaller than this (avoids order spam)
 TRAIL_ATR_BARS = 100             # closed M15 candles used for the trailing ATR(14)
+TRAIL_MAX_SPREAD_ATR = 0.25      # spread wider than this (news, rollover): wait instead of moving the stop
+TRAIL_RETRY_SECONDS = 60         # after a rejected stop change, wait this long before trying that position again
 
 # --- Eligibility -----------------------------------------------------------
 QUOTE_MAX_AGE_SECONDS = 90

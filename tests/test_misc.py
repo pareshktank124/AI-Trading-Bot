@@ -401,3 +401,17 @@ def test_api_state_has_risk_journal_and_trailing(srv):
     body = json.loads(raw)
     assert st == 200 and {"risk", "journal", "trailing"} <= set(body)
     assert body["risk"]["limits"]["max_open_positions"] == 3
+
+
+@pytest.mark.parametrize("body", ["[]", json.dumps([{"title": "NFP", "country": "USD", "impact": "High",
+                                                      "date": "12-01-2026 8:30am"}])])
+def test_empty_or_unparseable_calendar_is_a_failure(body):
+    from aibot.risk_guard import RiskGuard
+    from aibot.mock_mt5 import MockMT5
+    hub = news.NewsHub(fetch=lambda u: body if "faireconomy" in u else (_ for _ in ()).throw(OSError("down")))
+    t = datetime(2026, 12, 1, 8, 25, tzinfo=timezone.utc)
+    b = hub.collect(t)
+    assert {s["name"]: s["ok"] for s in b["sources"]}["forexfactory"] is False
+    g = RiskGuard(MockMT5(now_fn=lambda: t.timestamp()), 8765001, "demo", now_fn=lambda: t.timestamp())
+    g.update_calendar(b["calendar"], b["calendar_fetched_at"])
+    assert g.entry_block("EURUSD") == "Economic calendar unavailable; news blackout cannot be checked."

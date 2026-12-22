@@ -19,7 +19,7 @@ class MockMT5:
     TIMEFRAME_M15, TIMEFRAME_D1 = 15, 16408
     ORDER_TYPE_BUY, ORDER_TYPE_SELL = 0, 1
     POSITION_TYPE_BUY, POSITION_TYPE_SELL = 0, 1
-    TRADE_ACTION_DEAL, ORDER_TIME_GTC = 1, 0
+    TRADE_ACTION_DEAL, TRADE_ACTION_SLTP, ORDER_TIME_GTC = 1, 6, 0
     ORDER_FILLING_FOK, ORDER_FILLING_IOC, ORDER_FILLING_RETURN = 0, 1, 2
     SYMBOL_FILLING_FOK, SYMBOL_FILLING_IOC = 1, 2
     SYMBOL_TRADE_MODE_FULL = 4
@@ -45,6 +45,7 @@ class MockMT5:
         self.trend = {}               # symbol -> drift multiplier for synthetic candles
         self.tick_spread_mult = 1.0
         self.last_request = None
+        self.quote_override = {}      # broker symbol -> (bid, ask) for tests
 
     def _c(self, name):
         self.calls[name] = self.calls.get(name, 0) + 1
@@ -91,9 +92,12 @@ class MockMT5:
         if s is None or name in self.missing:
             return None
         now = self.now_fn()
+        t = int(now) + self.server_offset - (3600 if name in self.stale else 0)
+        if name in self.quote_override:
+            bid, ask = self.quote_override[name]
+            return NS(time=t, bid=bid, ask=ask, time_msc=t * 1000)
         mid = self._price(name, now)
         half = s[6] * 0.05 * self.tick_spread_mult
-        t = int(now) + self.server_offset - (3600 if name in self.stale else 0)
         return NS(time=t, bid=round(mid - half, s[1]), ask=round(mid + half, s[1]), time_msc=t * 1000)
 
     def copy_rates_from_pos(self, name, tf, start, count):
@@ -148,6 +152,18 @@ class MockMT5:
     def order_send(self, req):
         self._c("order_send")
         self.last_request = dict(req)
+        if req.get("action") == self.TRADE_ACTION_SLTP:
+            r = self.send_script.pop(0) if self.send_script else NS(retcode=10009, comment="Done", request_id=1)
+            if isinstance(r, Exception):
+                raise r
+            if r is not None and r.retcode == 10009:
+                for p in self.positions:
+                    if p.ticket == req.get("position"):
+                        p.sl, p.tp = req.get("sl", p.sl), req.get("tp", p.tp)
+                        break
+                else:
+                    return NS(retcode=10036, comment="Position doesn't exist", request_id=1)
+            return r
         if self.send_script:
             r = self.send_script.pop(0)
             if isinstance(r, Exception):

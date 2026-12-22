@@ -45,10 +45,12 @@ def status_text(i):
 
 class Engine:
     def __init__(self, settings, mt5, data, executor, ai, news, notifier=None, clock=time.time, audit_path=None,
-                 guard=None, journal=None):
+                 guard=None, journal=None, trailing=None):
         self.s, self.mt5, self.data, self.exe, self.ai, self.news = settings, mt5, data, executor, ai, news
         self.notifier, self.clock, self.audit_path = notifier, clock, audit_path
-        self.guard, self.journal = guard, journal
+        self.guard, self.journal, self.trailing = guard, journal, trailing
+        self.trailing_status = None
+        self._trail_warned = {}          # ticket -> ts of the last "not moved" note
         self.risk_status = None
         self.journal_stats = None
         self.lock = threading.RLock()
@@ -408,6 +410,8 @@ class Engine:
                 with self.lock:
                     self.risk_status = rs
             ok, why = self.exe.account_check() if self.s.mode != "observe" else (True, None)
+            if self.trailing is not None and ok and snap["available"] and not self.exe.halted:
+                self._run_trailing()           # only on the verified account, never after an account switch
             with self.lock:
                 self.account = snap
                 if not snap["available"]:
@@ -420,6 +424,25 @@ class Engine:
             with self.lock:
                 self.account = {"available": False, "reason": f"MT5 account read failed ({type(e).__name__})."}
                 self.connection = {"status": "disconnected", "detail": self.account["reason"]}
+
+    def _run_trailing(self):
+        try:
+            results = self.trailing.tick()
+            ts = self.trailing.status()
+        except Exception as e:
+            log.exception("trailing stop error")
+            results, ts = [], None
+            self.note(f"Trailing stop check failed ({type(e).__name__}).", "warn")
+        now = self.clock()
+        for r in results:
+            if r["ok"]:
+                self.note(f"Trailing stop on {r['symbol']} #{r['ticket']} moved {r['old_sl']} -> {r['new_sl']}.")
+                self._trail_warned.pop(r["ticket"], None)
+            elif now - self._trail_warned.get(r["ticket"], -1e18) >= 60:
+                self._trail_warned[r["ticket"]] = now
+                self.note(f"Trailing stop not moved on {r['symbol']}: {r['detail']}", "warn")
+        with self.lock:
+            self.trailing_status = ts
 
     def _account_loop(self):
         while not self._stop.is_set():
@@ -451,6 +474,7 @@ class Engine:
                 "cycle": {k: v for k, v in cyc.items() if k != "instruments"} if cyc else None,
                 "log": list(self.logbuf)[-100:],
                 "risk": self.risk_status,
+                "trailing": self.trailing_status,
                 "journal": self.journal_stats,
             }
 

@@ -13,6 +13,7 @@ from .mt5_exec import Executor, LockedMT5
 from .news import NewsHub
 from .risk_guard import RiskGuard
 from .journal import TradeJournal
+from .trailing import TrailingStop
 from .simulation import Simulation
 from .server import serve
 from .single_instance import AlreadyRunning, acquire
@@ -74,8 +75,9 @@ def build(s):
         if not s.deepseek_api_key:
             log.warning("DEEPSEEK_API_KEY is not set; scans will fail at the AI stages.")
     journal = TradeJournal(settings_mod.RUNTIME / "journal.sqlite3")
+    trailing = TrailingStop(mt5, data, ex, s.mode, alerts)
     eng = Engine(s, mt5, data, ex, ai, news, notifier, audit_path=settings_mod.RUNTIME / "audit.jsonl", guard=guard,
-                 journal=journal)
+                 journal=journal, trailing=trailing)
     eng.journal_stats = journal.stats(s.mode)         # scorecard survives restarts
     return eng, notifier, raw
 

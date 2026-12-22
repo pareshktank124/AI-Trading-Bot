@@ -22,6 +22,12 @@ NEWS_BLACKOUT_IMPACTS = ("high",)
 CALENDAR_MAX_AGE_HOURS = 12      # older (or missing) calendar blocks new entries
 SIGNAL_MAX_HOURS = 48            # journal: a setup that hits neither stop nor target by then is EXPIRED
 
+# --- Break-even + trailing stop on bot positions (runs every ACCOUNT_REFRESH_SECONDS; only ever tightens) -------
+TRAIL_START_ATR = 0.5            # profit (in M15 ATR) at which the stop first moves to entry +/- spread
+TRAIL_DISTANCE_ATR = 1.0         # then the stop follows this far behind price
+TRAIL_MIN_STEP_ATR = 0.1         # skip moves smaller than this (avoids order spam)
+TRAIL_ATR_BARS = 100             # closed M15 candles used for the trailing ATR(14)
+
 # --- Eligibility -----------------------------------------------------------
 QUOTE_MAX_AGE_SECONDS = 90
 # Broker server time vs UTC, in whole hours (e.g. 3 for GMT+3, 0 for Exness). Setting it is the most reliable

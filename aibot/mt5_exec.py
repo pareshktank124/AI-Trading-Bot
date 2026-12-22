@@ -103,6 +103,7 @@ class Executor:
             out.append({"ticket": p.ticket, "symbol": p.symbol,
                         "direction": "BUY" if p.type == self.mt5.POSITION_TYPE_BUY else "SELL",
                         "volume": p.volume, "open_price": p.price_open, "sl": p.sl, "tp": p.tp,
+                        "price_current": getattr(p, "price_current", p.price_open),
                         "profit": p.profit + getattr(p, "swap", 0.0), "comment": p.comment,
                         "opened": int(p.time)})
         return out

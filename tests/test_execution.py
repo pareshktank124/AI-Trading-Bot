@@ -17,10 +17,11 @@ def test_sizing_rounds_down_and_uses_actual_risk():
     run(eng)
     req = mt5.last_request
     info = mt5.symbol_info("EURUSDm")
-    assert req["volume"] * 100 % 1 < 1e-6                                  # multiple of the 0.01 step
+    assert abs(req["volume"] * 100 - round(req["volume"] * 100)) < 1e-6                                 # multiple of the 0.01 step
     sl_dist = abs(req["price"] - req["sl"]) + config.DEVIATION_POINTS * info.point
     loss = req["volume"] * sl_dist * info.trade_contract_size
-    assert loss <= 10000 * 0.05 + 1e-6 and loss > 10000 * 0.05 - (0.01 * sl_dist * 100000) - 1e-6
+    r = config.RISK_PERCENT / 100
+    assert loss <= 10000 * r + 1e-6 and loss > 10000 * r - (0.01 * sl_dist * 100000) - 1e-6
     assert req["sl"] and req["tp"] and req["magic"] == eng.s.magic and req["type"] == mt5.ORDER_TYPE_BUY
 
 

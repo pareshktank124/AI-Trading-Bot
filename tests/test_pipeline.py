@@ -147,12 +147,12 @@ def test_at_most_three_ai_calls_per_cycle():
 
 def test_risk_setting_captured_for_whole_cycle():
     def tech(p):
-        eng.set_controls(risk=1.0)          # changed mid-cycle: must not affect this cycle
+        eng.set_controls(risk=0.5)          # changed mid-cycle: must not affect this cycle
         return long_for(["EURUSD"])(p)
     eng, mt5, ai, *_ = make(ai=FakeAI(tech=tech))
     run(eng)
-    assert eng.cycle["risk_percent"] == 5.0 and eng.risk == 1.0
-    assert eng.cycle["instruments"][0]["execution"]["risk_percent"] == 5.0
+    assert eng.cycle["risk_percent"] == config.RISK_PERCENT and eng.risk == 0.5
+    assert eng.cycle["instruments"][0]["execution"]["risk_percent"] == config.RISK_PERCENT
 
 
 def test_observe_mode_never_sends():

@@ -1,4 +1,4 @@
-import http.client, json, subprocess, threading, urllib.error
+import http.client, json, shutil, subprocess, threading, urllib.error
 from pathlib import Path
 from types import SimpleNamespace as NS
 import pytest
@@ -145,13 +145,13 @@ def test_cross_origin_and_rebinding_refused(srv):
 def test_control_payload_validation(srv):
     eng, port = srv
     bad = [{"interval_minutes": 0}, {"interval_minutes": 1.5}, {"interval_minutes": "5"}, {"interval_minutes": True}, {"risk_percent": 0},
-           {"risk_percent": 50}, {"risk_percent": "x"}, {"risk_percent": float("nan")}, {}, {"other": 1}, []]
+           {"risk_percent": 50}, {"risk_percent": 2.5}, {"risk_percent": "x"}, {"risk_percent": float("nan")}, {}, {"other": 1}, []]
     for b in bad:
         body = json.dumps(b).replace("NaN", "NaN")
         st, _ = call(port, "POST", "/api/settings", b, GOOD)
         assert st == 400, b
-    assert call(port, "POST", "/api/settings", {"interval_minutes": 1, "risk_percent": 2.5}, GOOD)[0] == 200
-    assert (eng.interval, eng.risk) == (1, 2.5)
+    assert call(port, "POST", "/api/settings", {"interval_minutes": 1, "risk_percent": 1.5}, GOOD)[0] == 200
+    assert (eng.interval, eng.risk) == (1, 1.5)
 
 
 def test_secrets_never_in_http_responses(srv):
@@ -312,11 +312,15 @@ def test_settings_and_env_files(tmp_path):
         assert k + "=" in ex
     assert "BOT_MODE=preview" in ex and not any(w in l.lower() for l in ex.splitlines() if not l.startswith("#") for w in ("password", "login", "server"))
     assert ".env\n" in (ROOT / ".gitignore").read_text()
-    assert config.SCAN_INTERVAL_MINUTES == 15 and config.RISK_PERCENT == 5.0 and len(config.INSTRUMENTS) == 12
+    assert config.SCAN_INTERVAL_MINUTES == 15 and config.RISK_PERCENT == 1.0 and len(config.INSTRUMENTS) == 12
+    assert config.MAX_RISK_PERCENT == 2.0
+    assert set(config.EXPOSURE) == set(config.INSTRUMENTS) == set(config.NEWS_CURRENCIES)
 
 
 # ---------------------------------------------------------------- Front end
 def test_brief_navigation_wraps_through_all_instruments():
+    if shutil.which("node") is None:
+        pytest.skip("node not installed")
     out = subprocess.run(["node", "-e", """
       const {stepIndex}=require('./aibot/static/app.js'); const n=12; let i=0, seen=[];
       for (let k=0;k<12;k++){seen.push(i); i=stepIndex(i,1,n);}

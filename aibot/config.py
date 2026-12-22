@@ -7,9 +7,20 @@ MAX_INTERVAL_MINUTES = 240
 AUTO_START_SCHEDULER = False     # True: begin scanning as soon as the app starts
 
 # --- Risk ------------------------------------------------------------------
-RISK_PERCENT = 5.0               # % of account balance risked per trade
+RISK_PERCENT = 1.0               # % of account balance risked per trade
 MIN_RISK_PERCENT = 0.1
-MAX_RISK_PERCENT = 10.0
+MAX_RISK_PERCENT = 2.0
+
+# --- Portfolio risk limits (enforced in Python; every check fails closed for new entries) ----------
+MAX_OPEN_POSITIONS = 3           # bot positions open at once
+MAX_TOTAL_RISK_PERCENT = 3.0     # sum of open risk (price to stop) across bot positions, % of balance
+MAX_CURRENCY_RISK_PERCENT = 2.0  # net risk on any one currency / asset group
+DAILY_LOSS_STOP_PERCENT = 3.0    # no new entries once equity is this far below the UTC day's start
+NEWS_BLACKOUT_MINUTES_BEFORE = 15
+NEWS_BLACKOUT_MINUTES_AFTER = 15
+NEWS_BLACKOUT_IMPACTS = ("high",)
+CALENDAR_MAX_AGE_HOURS = 12      # older (or missing) calendar blocks new entries
+SIGNAL_MAX_HOURS = 48            # journal: a setup that hits neither stop nor target by then is EXPIRED
 
 # --- Eligibility -----------------------------------------------------------
 QUOTE_MAX_AGE_SECONDS = 90
@@ -47,6 +58,15 @@ BROKER_SYMBOLS = {
     "USOIL": ["USOILm", "USOIL", "XTIUSDm", "XTIUSD"],
     "NASDAQ": ["USTECm", "USTEC", "NAS100m", "NAS100", "US100"],
 }
+
+_FX = ("EURUSD", "GBPUSD", "USDJPY", "USDCHF", "USDCAD", "AUDUSD", "NZDUSD")
+# Exposure per +1 unit of a BUY: which currency / asset groups the trade is long (+1) or short (-1).
+EXPOSURE = {n: {n[:3]: 1, n[3:]: -1} for n in _FX}
+EXPOSURE.update({"XAUUSD": {"XAU": 1, "USD": -1}, "BTCUSD": {"CRYPTO": 1, "USD": -1},
+                 "ETHUSD": {"CRYPTO": 1, "USD": -1}, "USOIL": {"OIL": 1}, "NASDAQ": {"NASDAQ": 1}})
+# Calendar currencies whose high-impact events black out new entries on the instrument.
+NEWS_CURRENCIES = {n: [n[:3], n[3:]] for n in _FX}
+NEWS_CURRENCIES.update({n: ["USD"] for n in ("XAUUSD", "BTCUSD", "ETHUSD", "USOIL", "NASDAQ")})
 
 # --- News sources ------------------------------------------------------------
 NEWS_CACHE_SECONDS = 1800

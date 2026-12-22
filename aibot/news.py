@@ -129,4 +129,4 @@ class NewsHub:
         headlines = gd["items"] + [h for n in feeds for h in feeds[n]["items"]]
         return {"sources": sources, "all_failed": not any(r["ok"] for r in recs.values()),
                 "calendar": ff["items"] if ff["ok"] else [], "yields": yields if fr["ok"] else {},
-                "headlines": headlines[:60] if True else []}
+                "headlines": headlines[:60]}

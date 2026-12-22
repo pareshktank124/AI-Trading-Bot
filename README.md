@@ -26,6 +26,7 @@ This release is about **cutting the losses that destroy accounts** and **measuri
 | Break-even + trailing stop | Once a trade is 0.5 ATR in profit, its stop moves to break-even; then it trails 1 ATR behind price and only ever tightens, locking in profit. Checked every 5 seconds. | `trailing.py` |
 | Trade journal and scorecard | Every setup the AI proposes is recorded and scored (win, loss, expired) in R, with the fixed stop and with the trailing rule, split into traded / not traded and per instrument. | `journal.py` |
 | Faster scans | News sources are fetched in parallel, and instruments that can't trade are dropped **before** the AI calls (smaller requests, no extra calls). | `news.py`, `engine.py` |
+| macOS support | Runs natively on a Mac with MetaTrader 5 for Mac, through a small token-protected bridge that runs inside MetaTrader's Wine. `./run.sh` launcher and a login LaunchAgent. See **macOS**. | `mt5_bridge*.py`, `run.sh`, `scripts/` |
 | Dashboard panels | "Risk limits" (positions, open risk, exposure bars, today's P&L vs the stop, blackouts, stops locked) and "Signal scorecard". | `static/` |
 
 Closing a position is **never** blocked by any of these limits, and every limit fails closed: an error or missing data
@@ -89,6 +90,38 @@ The launcher creates `.venv`, installs `requirements.txt`, copies `.env.example`
 <http://127.0.0.1:8765>. A fresh install runs in **preview** mode (synthetic data, local stand-in model, mock broker, no
 credentials). Press **Start scheduler** or **Run scan**, or switch to **Sim** and press **Run simulation**.
 
+## macOS
+MetaTrader's Python package exists only for Windows, and MetaTrader 5 for Mac is the Windows terminal inside a bundled
+Wine. So on a Mac the bot runs natively and reaches the terminal through a small **bridge**
+(`aibot/mt5_bridge_server.py`) that runs under Windows Python inside MetaTrader's Wine folder. The bridge listens on
+`127.0.0.1:8766` only, requires the random `MT5_BRIDGE_TOKEN` that `run.sh` writes into `.env`, and only offers the 16
+MetaTrader functions the bot uses. Everything else (dashboard, AI, risk limits, trailing stop, journal) is the same code.
+
+1. Install **MetaTrader 5 for Mac** from metatrader5.com, open it once, sign in to your broker account (demo first) and
+   turn on **Algo Trading** (*Tools > Options > Expert Advisors > Allow algorithmic trading*, and the toolbar button).
+2. One-time setup (downloads Windows Python 3.11 and the MetaTrader5 package into `C:\aibot-python` inside Wine):
+   ```bash
+   scripts/mac_setup.sh
+   ```
+3. Run it:
+   ```bash
+   ./run.sh                # or ./run.sh --autostart to start scanning immediately
+   ```
+   `run.sh` creates `.venv` with your `python3`, installs `requirements.txt`, creates `.env` and the bridge token,
+   and, unless `BOT_MODE=preview`, opens MetaTrader 5 and starts the bridge (log: `runtime/bridge.log`). It keeps the
+   Mac awake while the bot runs (`caffeinate`) and stops the bridge when the bot exits.
+4. Start at login (optional):
+   ```bash
+   scripts/install_launchd.sh --autostart     # remove with scripts/uninstall_launchd.sh
+   ```
+   macOS protects Documents, Desktop and Downloads from background jobs. If the project lives there and the log
+   (`runtime/launchd.out.log`) shows "Operation not permitted", move the folder elsewhere (e.g. `~/AiBot`) or allow
+   `/bin/bash` under *System Settings > Privacy & Security > Full Disk Access*.
+
+On macOS `MT5_PATH` is the Windows path inside Wine; the default `C:\Program Files\MetaTrader 5\terminal64.exe`
+matches a standard install. If the bridge is down, the dashboard shows MT5 as disconnected and no trades are placed.
+Keep the Mac awake and on power: like on Windows, the trailing stop only works while the bot runs.
+
 ## Configure
 Secrets and machine settings go in `.env`:
 
@@ -100,6 +133,7 @@ Secrets and machine settings go in `.env`:
 | `BOT_MODE` | `preview` (default) / `observe` (real MT5 + DeepSeek, **no orders**) / `demo` / `live`. |
 | `BOT_MAGIC`, `BOT_PORT` | Magic number identifying this bot's trades; dashboard port (default 8765). |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional alerts. |
+| `MT5_BRIDGE`, `MT5_BRIDGE_PORT`, `MT5_BRIDGE_TOKEN` | macOS only: use the bridge (default on macOS), its port (8766) and its token (created by `run.sh`; keep it secret). |
 
 MT5 passwords, logins and server names are **not** configured: the bot uses the terminal's signed-in session.
 Everything else (scan interval, risk, the limits below, symbol aliases, weekend symbols, news URLs) lives in
@@ -241,6 +275,7 @@ awake (disable sleep); this matters more now, because the trailing stop only wor
 | `aibot/market_data.py`, `aibot/market.py` | MT5 data, server-time handling, quote freshness; indicators and levels. |
 | `aibot/news.py` | News providers (parallel, cached, fail independently). |
 | `aibot/mt5_exec.py` | Order checks, sizing, sending, closing, reversals. |
+| `aibot/mt5_bridge_server.py`, `aibot/mt5_bridge.py` | macOS: bridge server (runs under Wine) and the client that stands in for the MetaTrader5 package. |
 | `aibot/risk_guard.py` | Risk limits, daily loss stop, news blackout. |
 | `aibot/trailing.py` | Break-even and trailing stop. |
 | `aibot/journal.py` | Trade journal and scoring. |
@@ -248,7 +283,8 @@ awake (disable sleep); this matters more now, because the trailing stop only wor
 | `aibot/telegram_alerts.py` | Telegram queue and `/start` handling. |
 | `aibot/simulation.py`, `aibot/mock_mt5.py` | Sim view and the mock broker used by preview and tests. |
 | `aibot/config.py`, `aibot/settings.py` | Operator defaults; `.env` loading. |
-| `scripts/`, `run.ps1` | Windows launcher and Task Scheduler install/uninstall. |
+| `run.ps1`, `scripts/*.ps1` | Windows launcher and Task Scheduler install/uninstall. |
+| `run.sh`, `scripts/*.sh` | macOS launcher, one-time Wine setup, LaunchAgent install/uninstall. |
 | `docs/superpowers/` | Design and implementation plan for this release. |
 
 ## Tests

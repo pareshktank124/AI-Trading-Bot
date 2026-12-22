@@ -425,3 +425,28 @@ def test_settings_bridge_defaults(tmp_path):
     assert s.bridge_port == 8766 and any("MT5_BRIDGE_PORT" in w for w in s.warnings)
     import sys as _sys
     assert settings.load(env_path=tmp_path / "none", environ={}).mt5_bridge is (_sys.platform == "darwin")
+
+
+MAC_SCRIPTS = ["run.sh", "scripts/mac_env.sh", "scripts/mac_setup.sh", "scripts/install_launchd.sh",
+               "scripts/uninstall_launchd.sh"]
+
+
+def test_mac_scripts_present_and_valid():
+    import os
+    for rel in MAC_SCRIPTS:
+        p = ROOT / rel
+        assert p.is_file(), rel
+        assert os.access(p, os.X_OK), rel + " is not executable"
+        assert b"\r" not in p.read_bytes(), rel + " has Windows line endings"
+        assert subprocess.run(["bash", "-n", str(p)], capture_output=True).returncode == 0, rel
+    run = (ROOT / "run.sh").read_text()
+    assert "caffeinate" in run and "MT5_BRIDGE_TOKEN" in run
+    readme = (ROOT / "README.md").read_text()
+    assert "## macOS" in readme and "./run.sh" in readme and "scripts/mac_setup.sh" in readme
+
+
+def test_blank_env_values_use_defaults_without_warnings(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text((ROOT / ".env.example").read_text())
+    s = settings.load(env_path=env, environ={})
+    assert s.warnings == () and s.port == 8765 and s.bridge_port == 8766 and s.magic == 8765001

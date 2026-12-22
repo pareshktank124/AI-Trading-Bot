@@ -87,7 +87,7 @@ def load(env_path=None, environ=None):
 
     def as_int(key, default):
         try:
-            return int(str(data.get(key, default)).strip())
+            return int(str(data.get(key) or default).strip())     # blank means "use the default"
         except ValueError:
             warnings.append(f"{key} is not an integer; using {default}.")
             return default
